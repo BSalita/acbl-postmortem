@@ -155,7 +155,7 @@ import acbl_club_api_client as club_api
 import acbl_session_predictions
 import streamlitlib # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgeLib import pd_options_display, contract_classes, cast_numeric_display_columns # must be placed after sys.path.append. vscode re-format likes to move this to the top
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, query_reads_own_table, scroll_to_report_top_once, when_connection_free
+from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
 from mlBridge.postmortem_section_help import section_help_for_players
 
 # override pandas display options
@@ -1917,7 +1917,10 @@ def create_sidebar() -> None:
                         #     #st.rerun() # this caused some systems to loop. not sure why.
                         # else:
                         #     ask_questions_without_context(ups, st.session_state.ai_api)
-                
+
+                if st.session_state.get('df') is not None:
+                    sidebar_ai_auctions_link('acbl')
+
                 st.session_state.dataframe_tooltips = {
                     col: tip for col, tip in st.session_state.favorites['ToolTips'].items()
                 }
