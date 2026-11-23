@@ -2489,18 +2489,18 @@ def perform_hand_augmentations_queue(self: Any, hand_augmentation_work: Any) -> 
 
 
 def augment_df(df: Any) -> Any:
+    # Live games are built by the club API (acbl_club_api_service ->
+    # mlBridgeAcblPostmortemLib); this path uses the same builder so it also
+    # gets the SC_* SuitC columns the models take as inputs.
+    from mlBridge.mlBridgeAcblPostmortemLib import augment_postmortem_dataframe
     with st.spinner('Augmenting data...'):
-        augmenter = AllAugmentations(
+        df = augment_postmortem_dataframe(
             df,
-            None,
-            sd_productions=st.session_state.single_dummy_sample_count,
+            single_dummy_sample_count=st.session_state.single_dummy_sample_count,
+            output_progress=True,
             progress=st.progress(0),
             lock_func=perform_hand_augmentations_queue,
         )
-        df, hrs_cache_df = augmenter.perform_all_augmentations()
-        print(df.select(pl.col(pl.Float64)).columns)
-        # todo: create these Float64 as 32: ['lifemaster_n', 'lifemaster_s', 'lifemaster_e', 'lifemaster_w', 'Pct_NS', 'Pct_EW', 'Declarer_Rating', 'Declarer_Pct']
-        df = df.with_columns(pl.col(pl.Float64).cast(pl.Float32)) # todo: this should be done earlier.
     # previously_missing_columns = {'CT_EW_S_Game', 'HCP_NS_S', 'CT_EW_C_Partial', 'CT_NS_C_GSlam', 'CT_NS_C_SSlam', 'CT_NS_D', 'CT_NS_C', 'QT_NS_S', 'CT_EW_H', 'CT_EW_H_GSlam', 'CT_NS_N_SSlam', 'LoTT_Variance', 'MP_Sum_EW', 'CT_NS_C_Pass', 'MP_Geo_NS', 'CT_EW_N', 'CT_EW_N_Pass', 'DP_EW_S', 'iPlayer_Number_W', 'CT_EW_C', 'MP_Geo_EW', 'QT_EW_D', 'QT_NS_D', 'iPlayer_Number_N', 'CT_EW_C_Pass', 'CT_NS_S_Partial', 'CT_NS_H_Pass', 'CT_EW_H_Partial', 'HCP_EW_C', 'CT_EW_N_Game', 'CT_NS_S_SSlam', 'HCP_NS_H', 'CT_NS_D_SSlam', 'CT_NS_D_Pass', 'CT_NS_C_Partial', 'CT_NS_S_Pass', 'HCP_EW_D', 'CT_EW_N_SSlam', 'CT_EW_C_Game', 'HCP_EW_H', 'CT_EW_S_Partial', 'CT_NS_N', 'QT_EW_S', 'CT_EW_S', 'mp_total_n', 'HCP_EW_S', 'CT_NS_C_Game', 'CT_EW_S_GSlam', 'CT_NS_H_Partial', 'iPlayer_Number_S', 'CT_NS_S_GSlam', 'CT_NS_N_GSlam', 'DP_NS_H', 'CT_NS_H_GSlam', 'CT_EW_S_SSlam', 'iPlayer_Number_E', 'CT_NS_H_SSlam', 'DP_EW_C', 'mp_total_w', 'CT_EW_H_Pass', 'CT_NS_D_Game', 'CT_EW_D_GSlam', 'LoTT_Suit_Length', 'CT_EW_C_SSlam', 'QT_EW_H', 'CT_NS_H_Game', 'CT_NS_H', 'QT_NS_H', 'CT_NS_D_GSlam', 'DP_NS_D', 'MP_Sum_NS', 'CT_EW_H_Game', 'DP_NS_C', 'CT_NS_D_Partial', 'CT_EW_S_Pass', 'CT_NS_N_Game', 'CT_NS_N_Pass', 'CT_EW_D_Pass', 'QT_EW_C', 'ParScore_NS', 'HCP_NS_C', 'CT_EW_H_SSlam', 'CT_EW_D_Game', 'HCP_NS_D', 'mp_total_s', 'CT_EW_N_GSlam', 'CT_NS_S', 'CT_EW_D_SSlam', 'CT_EW_D_Partial', 'CT_EW_D', 'CT_EW_C_GSlam', 'DP_EW_D', 'LoTT_Tricks', 'CT_EW_N_Partial', 'DP_NS_S', 'mp_total_e', 'CT_NS_S_Game', 'CT_NS_N_Partial', 'QT_NS_C', 'DP_EW_H'}
     # now_missing_cols = previously_missing_columns.difference(df.columns)
     # print(now_missing_cols)
