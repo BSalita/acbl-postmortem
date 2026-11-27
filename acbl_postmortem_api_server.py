@@ -47,7 +47,11 @@ def sessions(
     limit: int = Query(100, ge=1, le=500),
 ) -> dict:
     rows = _run(service.list_available_postmortems, player_id)[:limit]
-    return {"sessions": rows, "count": len(rows)}
+    answer = {"sessions": rows, "count": len(rows)}
+    if player_id is not None:
+        # refresh_failed / history_as_of / refresh_error: see service.session_list_status.
+        answer.update(service.session_list_status(player_id))
+    return answer
 
 
 @app.get("/acbl-postmortem/boards")

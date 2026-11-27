@@ -24,6 +24,9 @@ _PREDICTION_LOCK = threading.Lock()
 # minutes; a game played in that window shows up when the entry expires.
 SESSION_LIST_TTL_S = 10 * 60
 _SESSION_LISTS: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
+# Per player: whether the live refresh behind the last list failed, and the
+# history's date then (session_list_status).
+_SESSION_LIST_STATUS: Dict[str, Dict[str, Any]] = {}
 _SESSION_LIST_LOCK = threading.Lock()
 
 CON_REGISTER_NAME = "self"
@@ -73,19 +76,51 @@ def list_available_postmortems(player_id: Optional[str] = None) -> List[Dict[str
         hit = _SESSION_LISTS.get(key)
         if hit is not None and now - hit[0] < SESSION_LIST_TTL_S:
             return [dict(row) for row in hit[1]]
-    rows, complete = _fetch_available_postmortems(key)
-    if complete:
-        with _SESSION_LIST_LOCK:
+    club_meta: Dict[str, Any] = {}
+    tournament_meta: Dict[str, Any] = {}
+    rows, complete = _fetch_available_postmortems(key, club_meta, tournament_meta)
+    status = _list_status(club_meta, tournament_meta, complete)
+    with _SESSION_LIST_LOCK:
+        _SESSION_LIST_STATUS[key] = status
+        if complete:
             _SESSION_LISTS[key] = (now, rows)
     return [dict(row) for row in rows]
 
 
-def _fetch_available_postmortems(player_id: str) -> Tuple[List[Dict[str, Any]], bool]:
+def session_list_status(player_id: str) -> Dict[str, Any]:
+    """refresh_failed: ACBL's site could not be read live (often its browser
+    check), so the last list is history as of history_as_of (an ISO time, or
+    None when unknown) and may miss games played since; refresh_error says why."""
+    with _SESSION_LIST_LOCK:
+        status = _SESSION_LIST_STATUS.get(str(player_id))
+    return dict(status) if status else {"refresh_failed": False, "history_as_of": None}
+
+
+def _list_status(club_meta: Dict[str, Any], tournament_meta: Dict[str, Any], complete: bool) -> Dict[str, Any]:
+    failed = [m for m in (club_meta, tournament_meta) if m.get("refresh_failed")]
+    if not complete and not failed:
+        failed = [{"refresh_error": "the unified ACBL API did not answer"}]
+    if not failed:
+        return {"refresh_failed": False, "history_as_of": None}
+    dates = [str(m["fetched_at"]) for m in failed if m.get("fetched_at")]
+    errors = [str(m["refresh_error"]) for m in failed if m.get("refresh_error")]
+    return {
+        "refresh_failed": True,
+        "history_as_of": min(dates) if dates else None,
+        "refresh_error": "; ".join(errors) or None,
+    }
+
+
+def _fetch_available_postmortems(
+    player_id: str,
+    club_meta: Optional[Dict[str, Any]] = None,
+    tournament_meta: Optional[Dict[str, Any]] = None,
+) -> Tuple[List[Dict[str, Any]], bool]:
     complete = True
     by_session: Dict[str, Dict[str, Any]] = {}
     try:
         club_games = club_api.player_club_games(
-            str(player_id), limit=2000, prefer_fresh=True)
+            str(player_id), limit=2000, prefer_fresh=True, meta_out=club_meta)
     except club_api.ClubApiClientError:
         club_games = {}
         complete = False
@@ -103,7 +138,7 @@ def _fetch_available_postmortems(player_id: str) -> Tuple[List[Dict[str, Any]], 
         }
     try:
         tournament_sessions = club_api.player_tournament_sessions(
-            str(player_id), limit=2000, prefer_fresh=True)
+            str(player_id), limit=2000, prefer_fresh=True, meta_out=tournament_meta)
     except club_api.ClubApiClientError:
         tournament_sessions = {}
         complete = False

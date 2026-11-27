@@ -98,16 +98,19 @@ def player_club_games(
     limit: int = 2000,
     prefer_fresh: bool = True,
     progress: Optional[Callable[[str], None]] = None,
+    meta_out: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[int, Tuple[str, str, str]]]:
     """Club games for one player, shaped like get_club_results_from_acbl_number.
 
     prefer_fresh=True asks the API to re-scrape my.acbl.org first (matching the
     old always-live behavior) and falls back to the API's cache when the scrape
     fails, e.g. on a cold Cloudflare profile. Returns None for an invalid
-    player number and {} when the player has no club games.
+    player number and {} when the player has no club games. meta_out, when
+    given, receives the listing's meta (refresh_failed, fetched_at, source).
     """
     source_url = f"{ACBL_ORIGIN}/club-results/my-results/{player_id}"
     table = None
+    refresh_error: Optional[str] = None
     if prefer_fresh:
         if progress is not None:
             progress(f"Fetching latest club games from {source_url} ...")
@@ -120,6 +123,7 @@ def player_club_games(
                 progress(
                     f"Fetching latest club games from {source_url} ... "
                     f"error {exc.status_code or 'unknown'}: {exc}.")
+            refresh_error = str(exc)
             # Scrape failed or nothing live; retry against the cache below.
     if table is None:
         if progress is not None:
@@ -134,6 +138,11 @@ def player_club_games(
             raise
 
     meta = table.get("meta") or {}
+    if meta_out is not None:
+        meta_out.update(meta)
+        if refresh_error is not None:
+            meta_out["refresh_failed"] = True
+            meta_out["refresh_error"] = refresh_error
     attempts = meta.get("refresh_attempts") or []
     for attempt in attempts:
         attempt_number = int(attempt.get("attempt") or 1)
@@ -185,8 +194,13 @@ def player_tournament_sessions(
     limit: int = 2000,
     prefer_fresh: bool = True,
     progress: Optional[Callable[[str], None]] = None,
+    meta_out: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Tuple[str, str, str, Dict[str, Any]]]]:
-    """Tournament sessions from the unified API, shaped for app.py."""
+    """Tournament sessions from the unified API, shaped for app.py.
+
+    meta_out, when given, receives the listing's meta (refresh_failed, ...).
+    """
+    refresh_error: Optional[str] = None
     if progress is not None:
         progress("Fetching latest tournament sessions using the ACBL API ...")
     try:
@@ -202,6 +216,7 @@ def player_tournament_sessions(
                 "Fetching latest tournament sessions using the ACBL API "
                 f"... error {exc.status_code or 'unknown'}: {exc}.")
         if prefer_fresh:
+            refresh_error = str(exc)
             table = _get_json(
                 f"/tournaments/players/{player_id}/sessions",
                 {"limit": limit, "refresh": False},
@@ -209,6 +224,11 @@ def player_tournament_sessions(
         else:
             raise
     meta = table.get("meta") or {}
+    if meta_out is not None:
+        meta_out.update(meta)
+        if refresh_error is not None:
+            meta_out["refresh_failed"] = True
+            meta_out["refresh_error"] = refresh_error
     if progress is not None:
         if meta.get("refresh_failed"):
             progress(
