@@ -44,6 +44,28 @@ class SessionListStatusTests(unittest.TestCase):
         self.assertFalse(answer["refresh_failed"])
         self.assertIsNone(answer["history_as_of"])
 
+    def test_tournament_history_alone_does_not_flag_the_list(self) -> None:
+        def tournaments(player_id, limit=2000, prefer_fresh=True, progress=None, meta_out=None):
+            meta_out.update(refresh_failed=True, refresh_error="HTTP 401", live_api_available=False,
+                            fetched_at="2026-11-01T00:00:00Z")
+            return {}
+
+        with mock.patch.object(service.club_api, "player_club_games", side_effect=_club({"source": "live"})), \
+                mock.patch.object(service.club_api, "player_tournament_sessions", side_effect=tournaments):
+            answer = TestClient(api.app).get("/acbl-postmortem/sessions", params={"player_id": "2663279"}).json()
+        self.assertFalse(answer["refresh_failed"])
+        self.assertIsNone(answer["refresh_error"])
+        self.assertEqual(answer["tournament_history_as_of"], "2026-11-01T00:00:00Z")
+
+    def test_club_client_error_is_flagged(self) -> None:
+        with mock.patch.object(service.club_api, "player_club_games",
+                               side_effect=club_api.ClubApiClientError("unreachable")), \
+                mock.patch.object(service.club_api, "player_tournament_sessions", return_value={}):
+            service.list_available_postmortems("2663279")
+        status = service.session_list_status("2663279")
+        self.assertTrue(status["refresh_failed"])
+        self.assertEqual(status["refresh_error"], "unreachable")
+
     def test_cached_list_keeps_its_status(self) -> None:
         meta = {"refresh_failed": True, "fetched_at": "2026-11-20T06:00:00Z"}
         with mock.patch.object(service.club_api, "player_club_games", side_effect=_club(meta)) as club, \

@@ -87,28 +87,32 @@ def list_available_postmortems(player_id: Optional[str] = None) -> List[Dict[str
     return [dict(row) for row in rows]
 
 
+_EMPTY_STATUS = {"refresh_failed": False, "history_as_of": None, "refresh_error": None,
+                 "tournament_history_as_of": None}
+
+
 def session_list_status(player_id: str) -> Dict[str, Any]:
-    """refresh_failed: ACBL's site could not be read live (often its browser
-    check), so the last list is history as of history_as_of (an ISO time, or
-    None when unknown) and may miss games played since; refresh_error says why."""
+    """Club games: refresh_failed means my.acbl.org could not be read live
+    (often its browser check), so the club rows are history as of
+    history_as_of (ISO time, or None when unknown) and may miss games played
+    since; refresh_error says why. Tournaments are history only (ACBL's
+    tournament API token is not renewed): tournament_history_as_of dates them."""
     with _SESSION_LIST_LOCK:
         status = _SESSION_LIST_STATUS.get(str(player_id))
-    return dict(status) if status else {"refresh_failed": False, "history_as_of": None}
+    return dict(status) if status else dict(_EMPTY_STATUS)
 
 
 def _list_status(club_meta: Dict[str, Any], tournament_meta: Dict[str, Any], complete: bool) -> Dict[str, Any]:
-    failed = [m for m in (club_meta, tournament_meta) if m.get("refresh_failed")]
-    if not complete and not failed:
-        failed = [{"refresh_error": "the unified ACBL API did not answer"}]
-    if not failed:
-        return {"refresh_failed": False, "history_as_of": None}
-    dates = [str(m["fetched_at"]) for m in failed if m.get("fetched_at")]
-    errors = [str(m["refresh_error"]) for m in failed if m.get("refresh_error")]
-    return {
-        "refresh_failed": True,
-        "history_as_of": min(dates) if dates else None,
-        "refresh_error": "; ".join(errors) or None,
-    }
+    status = dict(_EMPTY_STATUS)
+    if tournament_meta.get("refresh_failed") or not tournament_meta.get("live_api_available", True):
+        status["tournament_history_as_of"] = tournament_meta.get("fetched_at")
+    if club_meta.get("refresh_failed"):
+        status.update(
+            refresh_failed=True,
+            history_as_of=club_meta.get("fetched_at"),
+            refresh_error=club_meta.get("refresh_error"),
+        )
+    return status
 
 
 def _fetch_available_postmortems(
@@ -121,9 +125,11 @@ def _fetch_available_postmortems(
     try:
         club_games = club_api.player_club_games(
             str(player_id), limit=2000, prefer_fresh=True, meta_out=club_meta)
-    except club_api.ClubApiClientError:
+    except club_api.ClubApiClientError as exc:
         club_games = {}
         complete = False
+        if club_meta is not None:
+            club_meta.update(refresh_failed=True, refresh_error=str(exc))
     for session_id, (_source_url, details_url, description) in (
         club_games or {}
     ).items():
@@ -139,9 +145,11 @@ def _fetch_available_postmortems(
     try:
         tournament_sessions = club_api.player_tournament_sessions(
             str(player_id), limit=2000, prefer_fresh=True, meta_out=tournament_meta)
-    except club_api.ClubApiClientError:
+    except club_api.ClubApiClientError as exc:
         tournament_sessions = {}
         complete = False
+        if tournament_meta is not None:
+            tournament_meta.update(refresh_failed=True, refresh_error=str(exc))
     for sid, (_source_url, details_url, description, row) in (
         tournament_sessions or {}
     ).items():
