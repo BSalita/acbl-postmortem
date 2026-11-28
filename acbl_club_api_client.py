@@ -24,6 +24,9 @@ ACBL_CLUB_API_BASE_URL = os.environ.get(
     "ACBL_CLUB_API_BASE_URL", "http://127.0.0.1:8508"
 ).rstrip("/")
 _TIMEOUT_S = 300  # live Playwright scrapes are slow
+# True: every request asks the API for saved history only (no live ACBL fetch).
+# The MCP's ACBL postmortem API sets it; the Streamlit app leaves it off.
+HISTORY_ONLY = False
 
 
 class ClubApiClientError(RuntimeError):
@@ -45,6 +48,7 @@ def _get_response(
         resp = requests.get(
             url,
             params={k: v for k, v in (params or {}).items() if v is not None},
+            headers={"X-ACBL-History-Only": "1"} if HISTORY_ONLY else None,
             timeout=_TIMEOUT_S,
         )
     except requests.RequestException as exc:

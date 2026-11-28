@@ -10,7 +10,12 @@ import duckdb
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel
 
+import acbl_club_api_client as club_api
 import acbl_postmortem_service as service
+
+# This API serves the MCP tools: ACBL club games and tournaments come from saved
+# history only (the user, 2026-11-28). The Streamlit app still fetches live.
+club_api.HISTORY_ONLY = True
 
 
 app = FastAPI(title="ACBL Postmortem API", version="1.0.0")
@@ -49,7 +54,7 @@ def sessions(
     rows = _run(service.list_available_postmortems, player_id)[:limit]
     answer = {"sessions": rows, "count": len(rows)}
     if player_id is not None:
-        # refresh_failed / history_as_of / refresh_error: see service.session_list_status.
+        # club_history_as_of / tournament_history_as_of: see service.session_list_status.
         answer.update(service.session_list_status(player_id))
     return answer
 

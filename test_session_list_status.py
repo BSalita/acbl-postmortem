@@ -1,4 +1,4 @@
-"""The session list says when ACBL's site could not be read live (refresh_failed, history_as_of)."""
+"""The MCP's session list comes from saved history, dated by club_history_as_of / tournament_history_as_of."""
 
 from __future__ import annotations
 
@@ -27,53 +27,36 @@ class SessionListStatusTests(unittest.TestCase):
         service._SESSION_LISTS.clear()
         service._SESSION_LIST_STATUS.clear()
 
-    def test_failed_refresh_is_reported_with_the_history_date(self) -> None:
-        meta = {"refresh_failed": True, "fetched_at": "2026-11-20T06:00:00Z", "refresh_error": "browser busy"}
-        with mock.patch.object(service.club_api, "player_club_games", side_effect=_club(meta)), \
-                mock.patch.object(service.club_api, "player_tournament_sessions", return_value={}):
-            answer = TestClient(api.app).get("/acbl-postmortem/sessions", params={"player_id": "2663279"}).json()
-        self.assertEqual(answer["count"], 1)
-        self.assertTrue(answer["refresh_failed"])
-        self.assertEqual(answer["history_as_of"], "2026-11-20T06:00:00Z")
-        self.assertEqual(answer["refresh_error"], "browser busy")
-
-    def test_live_list_is_not_flagged(self) -> None:
-        with mock.patch.object(service.club_api, "player_club_games", side_effect=_club({"source": "live"})), \
-                mock.patch.object(service.club_api, "player_tournament_sessions", return_value={}):
-            answer = TestClient(api.app).get("/acbl-postmortem/sessions", params={"player_id": "2663279"}).json()
-        self.assertFalse(answer["refresh_failed"])
-        self.assertIsNone(answer["history_as_of"])
-
-    def test_tournament_history_alone_does_not_flag_the_list(self) -> None:
+    def test_list_is_dated_by_the_saved_history(self) -> None:
         def tournaments(player_id, limit=2000, prefer_fresh=True, progress=None, meta_out=None):
-            meta_out.update(refresh_failed=True, refresh_error="HTTP 401", live_api_available=False,
-                            fetched_at="2026-11-01T00:00:00Z")
+            meta_out.update(fetched_at="2026-11-23T19:45:28")
             return {}
 
-        with mock.patch.object(service.club_api, "player_club_games", side_effect=_club({"source": "live"})), \
-                mock.patch.object(service.club_api, "player_tournament_sessions", side_effect=tournaments):
-            answer = TestClient(api.app).get("/acbl-postmortem/sessions", params={"player_id": "2663279"}).json()
-        self.assertFalse(answer["refresh_failed"])
-        self.assertIsNone(answer["refresh_error"])
-        self.assertEqual(answer["tournament_history_as_of"], "2026-11-01T00:00:00Z")
-
-    def test_club_client_error_is_flagged(self) -> None:
         with mock.patch.object(service.club_api, "player_club_games",
-                               side_effect=club_api.ClubApiClientError("unreachable")), \
-                mock.patch.object(service.club_api, "player_tournament_sessions", return_value={}):
-            service.list_available_postmortems("2663279")
-        status = service.session_list_status("2663279")
-        self.assertTrue(status["refresh_failed"])
-        self.assertEqual(status["refresh_error"], "unreachable")
+                               side_effect=_club({"fetched_at": "2026-11-23T01:10:21"})) as club,                 mock.patch.object(service.club_api, "player_tournament_sessions", side_effect=tournaments) as tour:
+            answer = TestClient(api.app).get("/acbl-postmortem/sessions", params={"player_id": "2663279"}).json()
+        self.assertEqual(answer["count"], 1)
+        self.assertEqual(answer["club_history_as_of"], "2026-11-23T01:10:21")
+        self.assertEqual(answer["tournament_history_as_of"], "2026-11-23T19:45:28")
+        self.assertNotIn("refresh_failed", answer)
+        self.assertFalse(club.call_args.kwargs["prefer_fresh"])  # saved history only
+        self.assertFalse(tour.call_args.kwargs["prefer_fresh"])
 
     def test_cached_list_keeps_its_status(self) -> None:
-        meta = {"refresh_failed": True, "fetched_at": "2026-11-20T06:00:00Z"}
-        with mock.patch.object(service.club_api, "player_club_games", side_effect=_club(meta)) as club, \
-                mock.patch.object(service.club_api, "player_tournament_sessions", return_value={}):
+        with mock.patch.object(service.club_api, "player_club_games",
+                               side_effect=_club({"fetched_at": "2026-11-20T06:00:00Z"})) as club,                 mock.patch.object(service.club_api, "player_tournament_sessions", return_value={}):
             service.list_available_postmortems("2663279")
             service.list_available_postmortems("2663279")
         self.assertEqual(club.call_count, 1)
-        self.assertTrue(service.session_list_status("2663279")["refresh_failed"])
+        self.assertEqual(service.session_list_status("2663279")["club_history_as_of"], "2026-11-20T06:00:00Z")
+
+    def test_the_api_asks_for_history_only_and_the_client_sends_the_header(self) -> None:
+        self.assertTrue(club_api.HISTORY_ONLY)
+        response = mock.MagicMock(ok=True, status_code=200)
+        response.json.return_value = {"rows": [], "meta": {}}
+        with mock.patch.object(club_api.requests, "get", return_value=response) as get:
+            club_api.player_club_games("2663279", prefer_fresh=False)
+        self.assertEqual(get.call_args.kwargs["headers"], {"X-ACBL-History-Only": "1"})
 
     def test_client_marks_a_refresh_that_raised(self) -> None:
         calls = []

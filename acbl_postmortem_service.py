@@ -87,32 +87,24 @@ def list_available_postmortems(player_id: Optional[str] = None) -> List[Dict[str
     return [dict(row) for row in rows]
 
 
-_EMPTY_STATUS = {"refresh_failed": False, "history_as_of": None, "refresh_error": None,
-                 "tournament_history_as_of": None}
+_EMPTY_STATUS = {"club_history_as_of": None, "tournament_history_as_of": None}
 
 
 def session_list_status(player_id: str) -> Dict[str, Any]:
-    """Club games: refresh_failed means my.acbl.org could not be read live
-    (often its browser check), so the club rows are history as of
-    history_as_of (ISO time, or None when unknown) and may miss games played
-    since; refresh_error says why. Tournaments are history only (ACBL's
-    tournament API token is not renewed): tournament_history_as_of dates them."""
+    """The list comes from saved history only (no live ACBL fetch):
+    club_history_as_of and tournament_history_as_of date it (ISO times, or
+    None when unknown); games played since are missing until the next
+    history download."""
     with _SESSION_LIST_LOCK:
         status = _SESSION_LIST_STATUS.get(str(player_id))
     return dict(status) if status else dict(_EMPTY_STATUS)
 
 
 def _list_status(club_meta: Dict[str, Any], tournament_meta: Dict[str, Any], complete: bool) -> Dict[str, Any]:
-    status = dict(_EMPTY_STATUS)
-    if tournament_meta.get("refresh_failed") or not tournament_meta.get("live_api_available", True):
-        status["tournament_history_as_of"] = tournament_meta.get("fetched_at")
-    if club_meta.get("refresh_failed"):
-        status.update(
-            refresh_failed=True,
-            history_as_of=club_meta.get("fetched_at"),
-            refresh_error=club_meta.get("refresh_error"),
-        )
-    return status
+    return {
+        "club_history_as_of": club_meta.get("fetched_at"),
+        "tournament_history_as_of": tournament_meta.get("fetched_at"),
+    }
 
 
 def _fetch_available_postmortems(
@@ -124,7 +116,7 @@ def _fetch_available_postmortems(
     by_session: Dict[str, Dict[str, Any]] = {}
     try:
         club_games = club_api.player_club_games(
-            str(player_id), limit=2000, prefer_fresh=True, meta_out=club_meta)
+            str(player_id), limit=2000, prefer_fresh=False, meta_out=club_meta)
     except club_api.ClubApiClientError as exc:
         club_games = {}
         complete = False
@@ -144,7 +136,7 @@ def _fetch_available_postmortems(
         }
     try:
         tournament_sessions = club_api.player_tournament_sessions(
-            str(player_id), limit=2000, prefer_fresh=True, meta_out=tournament_meta)
+            str(player_id), limit=2000, prefer_fresh=False, meta_out=tournament_meta)
     except club_api.ClubApiClientError as exc:
         tournament_sessions = {}
         complete = False
