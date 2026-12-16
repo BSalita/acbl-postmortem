@@ -157,6 +157,7 @@ import streamlitlib # must be placed after sys.path.append. vscode re-format lik
 from mlBridge.mlBridgeLib import pd_options_display, contract_classes, cast_numeric_display_columns # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
 from mlBridge.postmortem_section_help import section_help_for_players
+from mlBridge.mlBridgeShadowLib import render_replay_section
 
 # override pandas display options
 pd_options_display()
@@ -2540,6 +2541,20 @@ def process_prompt_macros(sql_query: str) -> str:
     return sql_query
 
 
+def _render_replay_robots(pdf_assets: list) -> None:
+    """Morty AI (replay) on this session, board by board in the player's seats (mlBridgeShadowLib)."""
+    direction = st.session_state.get("pair_direction")
+    player_boards = None
+    if direction in ("NS", "EW"):
+        try:
+            player_boards = when_connection_free(lambda: get_db_connection().sql(
+                f"SELECT Board, Contract, Pct_{direction} AS Pct FROM {st.session_state.con_register_name} "
+                "WHERE Boards_I_Played = True").pl())
+        except Exception as exc:  # the section still shows Morty's own results
+            print_to_log_info(f"replay robots: player boards unavailable: {exc}")
+    render_replay_section(st, "acbl", st.session_state.get("session_id"), direction, player_boards, pdf_assets)
+
+
 def write_report() -> None:
     # bar_format='{l_bar}{bar}' isn't working in stqdm. no way to suppress r_bar without editing stqdm source code.
     # todo: need to pass the Button title to the stqdm description. this is a hack until implemented.
@@ -2582,6 +2597,7 @@ def write_report() -> None:
         pdf_assets.append(f"### {report_event_info}")
         pdf_assets.append(f"#### {report_game_results_webpage}")
         pdf_assets.append(f"### {report_your_match_info}")
+        _render_replay_robots(pdf_assets)
         vetted_prompts = st.session_state.favorites['SelectBoxes']['Vetted_Prompts']
         sql_query_count = 0
         prompts_list = st.session_state.selected_button['prompts']
