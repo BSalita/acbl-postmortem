@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 import duckdb
 from fastapi import FastAPI, HTTPException, Query
@@ -78,6 +78,18 @@ def boards(
         columns=selected,
         limit=limit,
     )
+
+
+@app.get("/acbl-postmortem/score-source")
+def score_source(
+    player_id: str,
+    session_id: Optional[str] = Query(None),
+    board: Optional[int] = Query(None, ge=1),
+    language: Literal["en", "fr"] = Query("en"),
+) -> dict:
+    """Where the pair's score came from: contract, lie of the cards, opening lead, play."""
+    frame, meta = _run(service.load_postmortem, player_id, session_id)
+    return _run(service.score_source, frame, meta, board=board, language=language)
 
 
 @app.post("/acbl-postmortem/sql")

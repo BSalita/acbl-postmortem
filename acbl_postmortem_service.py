@@ -2,6 +2,7 @@
 
 import pathlib
 import re
+import sys
 import threading
 import time
 from collections import OrderedDict
@@ -432,6 +433,18 @@ def board_results(
         "rows": df.to_dicts(),
         "row_count": df.height,
     }
+
+
+def score_source(
+    df: pl.DataFrame, meta: Dict[str, Any], board: Optional[int] = None, language: str = "en"
+) -> Dict[str, Any]:
+    """Where the pair's score came from, as the app's report section says it (mlBridgeScoreSourceReport)."""
+    apps = str(pathlib.Path(__file__).resolve().parent.parent)
+    if apps not in sys.path:
+        sys.path.append(apps)
+    from mlBridge.mlBridgeScoreSourceReport import session_payload
+
+    return {"meta": meta, **session_payload(df, meta["pair_direction"], "Boards_I_Played", language, board)}
 
 
 def schema_columns(df: pl.DataFrame, pattern: Optional[str] = None, limit: Optional[int] = None) -> Dict[str, Any]:
