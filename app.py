@@ -157,6 +157,7 @@ import streamlitlib # must be placed after sys.path.append. vscode re-format lik
 from mlBridge.mlBridgeLib import pd_options_display, contract_classes, cast_numeric_display_columns # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
 from mlBridge.postmortem_section_help import section_help_for_players
+from mlBridge.mlBridgeScoreSourceReport import columns_to_read, render_score_source_section
 from mlBridge.mlBridgeShadowLib import render_replay_section
 
 # override pandas display options
@@ -2541,6 +2542,14 @@ def process_prompt_macros(sql_query: str) -> str:
     return sql_query
 
 
+def _render_score_source(pdf_assets: list) -> None:
+    """Contract, luck, lead or play: where the pair's score came from (mlBridgeScoreSourceReport)."""
+    frame = st.session_state.get("df")
+    if frame is not None:
+        frame = frame.select(columns_to_read(frame.columns, "Boards_I_Played"))
+    render_score_source_section(st, frame, st.session_state.get("pair_direction"), "Boards_I_Played", pdf_assets=pdf_assets)
+
+
 def _render_replay_robots(pdf_assets: list) -> None:
     """Morty AI (replay) on this session, board by board in the player's seats (mlBridgeShadowLib)."""
     direction = st.session_state.get("pair_direction")
@@ -2597,6 +2606,7 @@ def write_report() -> None:
         pdf_assets.append(f"### {report_event_info}")
         pdf_assets.append(f"#### {report_game_results_webpage}")
         pdf_assets.append(f"### {report_your_match_info}")
+        _render_score_source(pdf_assets)
         _render_replay_robots(pdf_assets)
         vetted_prompts = st.session_state.favorites['SelectBoxes']['Vetted_Prompts']
         sql_query_count = 0
