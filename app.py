@@ -161,9 +161,12 @@ import acbl_session_predictions
 import streamlitlib # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgeLib import pd_options_display, contract_classes, cast_numeric_display_columns # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
+from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit
 from mlBridge.postmortem_section_help import section_help_for_players
 from mlBridge.mlBridgeScoreSourceReport import columns_to_read, render_score_source_section
 from mlBridge.mlBridgeShadowLib import render_replay_section
+
+SESSION_DUCKDB_CONFIG['memory_limit'] = DEFAULT_SQL_MEMORY_LIMIT
 
 # override pandas display options
 pd_options_display()
@@ -1164,8 +1167,9 @@ def chat_input_on_submit() -> None:
                 con = get_db_connection()
                 when_connection_free(lambda: con.execute(f"DESCRIBE {st.session_state.con_register_name}").fetchall())
                 # Table exists, execute queries
-                for i, (prompt,sql_query) in enumerate(st.session_state.sql_queries):
-                    ShowDataFrameTable(None, query=sql_query, key=f'user_query_main_doit_{i}')
+                with sql_time_limit(con, time.monotonic()):     # the statistics apps' limit
+                    for i, (prompt,sql_query) in enumerate(st.session_state.sql_queries):
+                        ShowDataFrameTable(None, query=sql_query, key=f'user_query_main_doit_{i}')
             except Exception:
                 st.info(f"Data is loading... Please wait for processing to complete.")
         else:

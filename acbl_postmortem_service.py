@@ -13,7 +13,15 @@ import polars as pl
 
 import acbl_club_api_client as club_api
 
-SAVED_MODELS_PATH = pathlib.Path(__file__).resolve().parent / "SavedModels"
+_APP_DIR = pathlib.Path(__file__).resolve().parent
+for _apps in (_APP_DIR, _APP_DIR.parent, _APP_DIR.parent.parent):     # mlBridge lies beside the app
+    if (_apps / "mlBridge").is_dir():
+        if str(_apps) not in sys.path:
+            sys.path.append(str(_apps))
+        break
+from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, run_duckdb_sql
+
+SAVED_MODELS_PATH = _APP_DIR / "SavedModels"
 # Columns added by acbl_session_predictions; a query naming one needs them.
 _PREDICTION_COLUMN_RE = re.compile(r"_Pred\b|_Pred_|_Actual\b|\bElo_", re.IGNORECASE)
 _ISO_DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
@@ -340,9 +348,10 @@ def _connect(df: pl.DataFrame, materialize: bool = False) -> duckdb.DuckDBPyConn
     against ~0.02 s on the table; the copy costs ~0.3 s, so it pays off from
     a few statements on (37-statement report: 4.8 s -> 0.9 s).
     """
-    # external access off: only the registered dataframe is queryable.
+    # external access off: only the registered dataframe is queryable. Configuration locked: SQL changes no setting.
     con = duckdb.connect(
-        config={"enable_external_access": "false", "threads": DUCKDB_THREADS}
+        config={"enable_external_access": "false", "lock_configuration": "true", "threads": DUCKDB_THREADS,
+                "memory_limit": DEFAULT_SQL_MEMORY_LIMIT}
     )
     if materialize:
         con.register("_frame", df)
@@ -353,8 +362,7 @@ def _connect(df: pl.DataFrame, materialize: bool = False) -> duckdb.DuckDBPyConn
     return con
 
 
-def _sql_payload(con: duckdb.DuckDBPyConnection, sql: str, limit: int) -> Dict[str, Any]:
-    result = con.sql(sql).pl()
+def _sql_payload(result: pl.DataFrame, sql: str, limit: int) -> Dict[str, Any]:
     truncated = result.height > limit
     result = result.head(limit)
     return {
@@ -370,11 +378,9 @@ def run_sql(df: pl.DataFrame, sql: str, meta: Dict[str, Any], limit: Optional[in
     """Run DuckDB SQL against the postmortem dataframe registered as 'self'."""
     limit = max(1, min(limit or DEFAULT_SQL_ROW_LIMIT, MAX_SQL_ROW_LIMIT))
     sql = _prepare_sql(sql, meta)
-    con = _connect(df)
-    try:
-        return _sql_payload(con, sql, limit)
-    finally:
-        con.close()
+    # One SELECT that reads only this dataframe, with the statistics apps' limits on time, memory and rows.
+    result = run_duckdb_sql(sql, lambda con: con.register(CON_REGISTER_NAME, df), limit=limit)
+    return _sql_payload(result, sql, limit)
 
 
 def run_sql_batch(
@@ -397,8 +403,9 @@ def run_sql_batch(
             started = time.perf_counter()
             sql = _prepare_sql(raw, meta)
             try:
-                payload = _sql_payload(con, sql, limit)
-            except duckdb.Error as exc:
+                with sql_time_limit(con, time.monotonic()):
+                    payload = _sql_payload(con.sql(sql).pl(), sql, limit)
+            except (duckdb.Error, ValueError) as exc:
                 payload = {"sql": sql, "error": str(exc)}
             payload["elapsed_s"] = round(time.perf_counter() - started, 3)
             results.append(payload)
