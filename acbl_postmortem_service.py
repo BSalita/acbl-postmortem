@@ -76,29 +76,40 @@ BOARD_SUMMARY_COLUMNS = [
 ]
 
 
+class SessionListUnavailable(RuntimeError):
+    """The player's list, or the part of it that a question needs, could not be read. The text is for the caller."""
+
+
 def list_available_postmortems(player_id: Optional[str] = None) -> List[Dict[str, Any]]:
     """Club and tournament sessions listed by the unified ACBL API.
 
     Cached per player for SESSION_LIST_TTL_S. A list built while either
-    source failed is returned but not cached.
+    source failed is returned but not cached, and its status says what is
+    missing. With nothing left to show, the failure is raised: an empty list
+    means that the player has no games.
     """
-    if player_id is None:
-        return []
+    return _session_list(player_id)[0] if player_id is not None else []
+
+
+def _session_list(player_id: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """(sessions, status), see list_available_postmortems and session_list_status."""
     key = str(player_id)
     now = time.monotonic()
     with _SESSION_LIST_LOCK:
         hit = _SESSION_LISTS.get(key)
         if hit is not None and now - hit[0] < SESSION_LIST_TTL_S:
-            return [dict(row) for row in hit[1]]
+            return [dict(row) for row in hit[1]], dict(_SESSION_LIST_STATUS.get(key) or _EMPTY_STATUS)
     club_meta: Dict[str, Any] = {}
     tournament_meta: Dict[str, Any] = {}
-    rows, complete = _fetch_available_postmortems(key, club_meta, tournament_meta)
-    status = _list_status(club_meta, tournament_meta, complete)
+    rows, failed = _fetch_available_postmortems(key, club_meta, tournament_meta)
+    if failed and not rows:
+        raise SessionListUnavailable(f"The {' and '.join(failed)} could not be read just now.")
+    status = _list_status(club_meta, tournament_meta, failed)
     with _SESSION_LIST_LOCK:
         _SESSION_LIST_STATUS[key] = status
-        if complete:
+        if not failed:
             _SESSION_LISTS[key] = (now, rows)
-    return [dict(row) for row in rows]
+    return [dict(row) for row in rows], dict(status)
 
 
 _EMPTY_STATUS = {"club_history_as_of": None, "tournament_history_as_of": None}
@@ -108,34 +119,38 @@ def session_list_status(player_id: str) -> Dict[str, Any]:
     """The list comes from saved history only (no live ACBL fetch):
     club_history_as_of and tournament_history_as_of date it (ISO times, or
     None when unknown); games played since are missing until the next
-    history download."""
+    history download. "incomplete" is there only when a part of the list
+    could not be read, and says which."""
     with _SESSION_LIST_LOCK:
         status = _SESSION_LIST_STATUS.get(str(player_id))
     return dict(status) if status else dict(_EMPTY_STATUS)
 
 
-def _list_status(club_meta: Dict[str, Any], tournament_meta: Dict[str, Any], complete: bool) -> Dict[str, Any]:
-    return {
+def _list_status(club_meta: Dict[str, Any], tournament_meta: Dict[str, Any], failed: List[str]) -> Dict[str, Any]:
+    status = {
         "club_history_as_of": club_meta.get("fetched_at"),
         "tournament_history_as_of": tournament_meta.get("fetched_at"),
     }
+    if failed:
+        status["incomplete"] = f"The {' and '.join(failed)} could not be read just now. A newer game may be missing."
+    return status
 
 
 def _fetch_available_postmortems(
     player_id: str,
     club_meta: Optional[Dict[str, Any]] = None,
     tournament_meta: Optional[Dict[str, Any]] = None,
-) -> Tuple[List[Dict[str, Any]], bool]:
-    complete = True
+) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """(sessions, newest first; the parts of the list that could not be read)"""
+    failed: List[str] = []
     by_session: Dict[str, Dict[str, Any]] = {}
     try:
         club_games = club_api.player_club_games(
             str(player_id), limit=2000, prefer_fresh=False, meta_out=club_meta)
     except club_api.ClubApiClientError as exc:
         club_games = {}
-        complete = False
-        if club_meta is not None:
-            club_meta.update(refresh_failed=True, refresh_error=str(exc))
+        failed.append("club games")
+        print(f"[acbl-postmortem] club games of a player could not be read: {exc}", flush=True)
     for session_id, (_source_url, details_url, description) in (
         club_games or {}
     ).items():
@@ -153,9 +168,9 @@ def _fetch_available_postmortems(
             str(player_id), limit=2000, prefer_fresh=False, meta_out=tournament_meta)
     except club_api.ClubApiClientError as exc:
         tournament_sessions = {}
-        complete = False
-        if tournament_meta is not None:
-            tournament_meta.update(refresh_failed=True, refresh_error=str(exc))
+        if exc.status_code != 404:      # 404: the player has none
+            failed.append("tournament sessions")
+            print(f"[acbl-postmortem] tournament sessions of a player could not be read: {exc}", flush=True)
     for sid, (_source_url, details_url, description, row) in (
         tournament_sessions or {}
     ).items():
@@ -176,7 +191,7 @@ def _fetch_available_postmortems(
         match = _ISO_DATE_RE.search(str(row.get("description") or ""))
         return match.group(0) if match else ""
 
-    return sorted(by_session.values(), key=sort_key, reverse=True), complete
+    return sorted(by_session.values(), key=sort_key, reverse=True), failed
 
 
 def dataset_info() -> Dict[str, Any]:
@@ -299,7 +314,10 @@ def load_postmortem(
     predictions adds the Elo, *_Pred, *_Actual, and *_Pred_Error columns.
     """
     if session_id is None:
-        sessions = list_available_postmortems(str(player_id))
+        sessions, status = _session_list(str(player_id))
+        if status.get("incomplete"):
+            raise SessionListUnavailable(
+                f"{status['incomplete']} The latest game is not known until then; a session_id opens a certain game.")
         if not sessions:
             raise FileNotFoundError(
                 f"No ACBL sessions found for player {player_id}")

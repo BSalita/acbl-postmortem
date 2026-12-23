@@ -33,6 +33,14 @@ def _run(callable_, /, *args, **kwargs):
         return callable_(*args, **kwargs)
     except (FileNotFoundError, KeyError, ValueError, duckdb.Error) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except service.SessionListUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except service.club_api.ClubApiClientError as exc:
+        if exc.status_code is not None and exc.status_code < 500:       # the results service refused the question
+            raise HTTPException(status_code=422, detail=exc.detail) from exc
+        print(f"[acbl-postmortem-api] {exc}", flush=True)
+        raise HTTPException(
+            status_code=503, detail="The ACBL results service does not answer just now. Try again in a few minutes.") from exc
 
 
 @app.get("/health")
