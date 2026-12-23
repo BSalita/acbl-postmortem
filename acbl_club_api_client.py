@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 from typing import Any, Callable, Dict, Optional, Tuple
 
 import polars as pl
@@ -38,6 +39,14 @@ class ClubApiClientError(RuntimeError):
         self.detail = detail
         self.hint = hint
         self.status_code = status_code
+
+
+def _segment(value: Any) -> str:
+    """An id as one piece of an address. ACBL ids hold only letters, digits, '-' and '_'."""
+    text = str(value).strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", text):
+        raise ClubApiClientError("That is not an ACBL player or session number.", status_code=404)
+    return text
 
 
 def _get_response(
@@ -119,7 +128,7 @@ def player_club_games(
         if progress is not None:
             progress(f"Fetching latest club games from {source_url} ...")
         try:
-            table = _get_json(f"/players/{player_id}/games", {"limit": limit, "refresh": True})
+            table = _get_json(f"/players/{_segment(player_id)}/games", {"limit": limit, "refresh": True})
         except ClubApiClientError as exc:
             if exc.status_code == 400:
                 return None
@@ -133,7 +142,7 @@ def player_club_games(
         if progress is not None:
             progress("Checking cached and historical club-game listings ...")
         try:
-            table = _get_json(f"/players/{player_id}/games", {"limit": limit})
+            table = _get_json(f"/players/{_segment(player_id)}/games", {"limit": limit})
         except ClubApiClientError as exc:
             if exc.status_code == 400:
                 return None
@@ -209,7 +218,7 @@ def player_tournament_sessions(
         progress("Fetching latest tournament sessions using the ACBL API ...")
     try:
         table = _get_json(
-            f"/tournaments/players/{player_id}/sessions",
+            f"/tournaments/players/{_segment(player_id)}/sessions",
             {"limit": limit, "refresh": prefer_fresh},
         )
     except ClubApiClientError as exc:
@@ -222,7 +231,7 @@ def player_tournament_sessions(
         if prefer_fresh:
             refresh_error = str(exc)
             table = _get_json(
-                f"/tournaments/players/{player_id}/sessions",
+                f"/tournaments/players/{_segment(player_id)}/sessions",
                 {"limit": limit, "refresh": False},
             )
         else:
@@ -280,7 +289,7 @@ def session_details_json_with_source(
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Raw details JSON and its API-reported provenance label."""
     try:
-        resp = _get_response(f"/sessions/{session_id}/raw", {"refresh": refresh})
+        resp = _get_response(f"/sessions/{_segment(session_id)}/raw", {"refresh": refresh})
         return resp.json(), resp.headers.get("X-ACBL-Data-Source")
     except ClubApiClientError as exc:
         if exc.status_code == 404:
@@ -297,7 +306,7 @@ def session_dataframes(
     otherwise from archive/cache/live session JSON.
     """
     try:
-        payload = _get_json(f"/sessions/{session_id}/frames", {"refresh": refresh})
+        payload = _get_json(f"/sessions/{_segment(session_id)}/frames", {"refresh": refresh})
     except ClubApiClientError as exc:
         if exc.status_code == 404:
             return None, None
@@ -323,7 +332,7 @@ def session_augmented_dataframe(
     """
     try:
         resp = _get_response(
-            f"/postmortems/{session_id}.parquet",
+            f"/postmortems/{_segment(session_id)}.parquet",
             {"player_id": player_id, "refresh": refresh},
         )
     except ClubApiClientError as exc:
