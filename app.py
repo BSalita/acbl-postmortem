@@ -164,7 +164,7 @@ import acbl_club_api_client as club_api
 import acbl_session_predictions
 import streamlitlib # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgeLib import pd_options_display, contract_classes, cast_numeric_display_columns # must be placed after sys.path.append. vscode re-format likes to move this to the top
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
+from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, open_game_table, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
 from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
 from mlBridge.postmortem_section_help import section_help_for_players
 from mlBridge.mlBridgeScoreSourceReport import columns_to_read, render_score_source_section
@@ -415,7 +415,6 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
 
     st.markdown('<div style="height: 50px;"><a id="top-of-report" name="top-of-report"></a></div>', unsafe_allow_html=True)
 
-    con = get_db_connection()
     explicit_session = session_id is not None
     retrieval_status = st.status(
         (
@@ -751,26 +750,11 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
 
     # (debug removed)
 
-    # Create a DuckDB table from the DataFrame
-    # register df as a table named 'self' for duckdb discovery. SQL queries will reference this df/table.
-    
-    # (debug removed)
-    
-    # FIX: Ensure clean DuckDB registration by dropping any existing table first
-    table_name = st.session_state.con_register_name
-    # (debug removed)
-    
-    # Drop existing table if it exists to prevent schema corruption
-    try:
-        when_connection_free(lambda: con.execute(f"DROP TABLE IF EXISTS {table_name}"))
-        pass
-    except Exception as e:
-        pass
-    
+    # The game becomes the DuckDB table 'self'. SQL queries refer to it.
     assert df.select(pl.col(pl.Object)).is_empty(), f"Found Object columns: {df.select(pl.col(pl.Object)).columns}"
     df = cast_numeric_display_columns(df)
     st.session_state.df = df
-    when_connection_free(lambda: con.register(table_name, df)) # ugh, df['scores_l'] must be previously dropped otherwise this hangs. reason unknown.
+    con = open_game_table(df, open_session_duckdb)
     
     # (debug removed)
     
@@ -1167,7 +1151,7 @@ def chat_input_on_submit() -> None:
             try:
                 # Check if DuckDB table is actually registered
                 con = get_db_connection()
-                when_connection_free(lambda: con.execute(f"DESCRIBE {st.session_state.con_register_name}").fetchall())
+                when_connection_free(lambda: con.execute(f"SELECT 1 FROM {st.session_state.con_register_name} LIMIT 0").fetchall())
                 # Table exists, execute queries
                 with sql_time_limit(con, time.monotonic()):     # the statistics apps' limit
                     for i, (prompt,sql_query) in enumerate(st.session_state.sql_queries):
@@ -1558,16 +1542,10 @@ def run_ai_predictions_now() -> None:
             st.session_state.df = ensure_board_flags(df_with_predictions)
             print_to_log_info('AI Predictions (on-demand) time:', time.time()-t)
     
-    # ALWAYS re-register DuckDB table (whether cached or freshly computed)
-    con = get_db_connection()
-    table_name = st.session_state.con_register_name
-    try:
-        when_connection_free(lambda: con.execute(f"DROP TABLE IF EXISTS {table_name}"))
-    except Exception:
-        pass
+    # ALWAYS make the DuckDB table again (whether cached or freshly computed)
     assert st.session_state.df.select(pl.col(pl.Object)).is_empty(), f"Found Object columns: {st.session_state.df.select(pl.col(pl.Object)).columns}"
     st.session_state.df = cast_numeric_display_columns(st.session_state.df)
-    when_connection_free(lambda: con.register(table_name, st.session_state.df))
+    con = open_game_table(st.session_state.df, open_session_duckdb, same_deals=True)
     # Update schema string
     st.session_state.df_schema_string = create_schema_string(st.session_state.df, con)
     with open('df_schema.sql','w') as f:
