@@ -43,6 +43,7 @@ class GameSwitchTests(unittest.TestCase):
             patch.object(page.streamlitlib, 'ShowDataFrameTable'),
             patch.object(page, 'open', create=True),       # the page writes df_schema.sql
             patch.object(page.club_api, 'session_augmented_dataframe', lambda session_id, player_id: (self.games[session_id], 'test')),
+            patch.object(page.club_api, 'player_club_games', return_value={}), patch.object(page.club_api, 'player_tournament_sessions', return_value={}),
             patch.object(page, 'Predict_Game_Results', lambda df: df.with_columns(pl.lit(0.6).alias('Pct_NS_Pred'))),
         ):
             patcher.start()

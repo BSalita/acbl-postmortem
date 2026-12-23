@@ -9,7 +9,7 @@
 # todo: don't automatically report on the most recent game. If the game is errors, it's inconvenient to selecting others.
 
 import logging
-from typing import Any, Optional, Dict, List, Tuple, Union
+from typing import Any, Callable, Optional, Dict, List, Tuple, Union
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO) # or DEBUG
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -164,7 +164,7 @@ import acbl_club_api_client as club_api
 import acbl_session_predictions
 import streamlitlib # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgeLib import pd_options_display, contract_classes, cast_numeric_display_columns # must be placed after sys.path.append. vscode re-format likes to move this to the top
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, open_game_table, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
+from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, close_game_table, git_build_stamp, open_game_table, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
 from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
 from mlBridge.postmortem_section_help import section_help_for_players
 from mlBridge.mlBridgeScoreSourceReport import columns_to_read, render_score_source_section
@@ -334,12 +334,13 @@ def _ordered_result_entries(
 
 def _result_select_options(
     entries: Dict[Any, Tuple[Any, ...]],
+    up_to_date: bool = True,
 ) -> List[str]:
-    """Label the newest result Latest. Older results stay id, description."""
+    """Label the newest result Latest, unless a newer one may be missing. Older results stay id, description."""
     options: List[str] = []
     for index, (key, entry) in enumerate(_ordered_result_entries(entries)):
         description = entry[2] if len(entry) > 2 else ""
-        if index == 0:
+        if index == 0 and up_to_date:
             options.append(f"Latest, {description}" if description else "Latest")
         else:
             options.append(f"{key}, {description}")
@@ -359,10 +360,36 @@ def _session_id_from_result_option(
     return token
 
 
+def _lists_up_to_date(player_id: Any) -> bool:
+    """False for lists read from saved results only: the player's newest games may be missing."""
+    return player_id not in st.session_state.get("saved_lists_only", ())
+
+
+def _lists_beside_named_session(
+    player_id: str, report: Callable[[str], None],
+) -> Tuple[Dict[Any, Tuple[Any, ...]], Dict[Any, Tuple[Any, ...]], bool]:
+    """(club games, tournament sessions, up to date) to choose from while a named session is open.
+
+    The lists of this browser session if there are any, otherwise the saved results: the named session is what the
+    visitor asked for, so nothing is fetched live for the lists, and it opens also when they can't be read.
+    """
+    if player_id in st.session_state.game_urls_d and player_id in st.session_state.tournament_session_urls_d:
+        return (dict(st.session_state.game_urls_d[player_id]), dict(st.session_state.tournament_session_urls_d[player_id]),
+                _lists_up_to_date(player_id))
+    lists = []
+    for what, fetch in (("club games", club_api.player_club_games), ("tournament sessions", club_api.player_tournament_sessions)):
+        try:
+            lists.append(dict(fetch(player_id, prefer_fresh=False) or {}))
+        except club_api.ClubApiClientError as exc:
+            report(f"The list of other {what} could not be read: {exc}.")
+            lists.append({})
+    return lists[0], lists[1], False
+
+
 def _overall_latest_session_id() -> Any:
     """Most recent club game or tournament session, matching change_game_state."""
     player_id = st.session_state.get("player_id")
-    if player_id is None:
+    if player_id is None or not _lists_up_to_date(player_id):
         return None
     games = (st.session_state.get("game_urls_d") or {}).get(player_id) or {}
     tournaments = (st.session_state.get("tournament_session_urls_d") or {}).get(player_id) or {}
@@ -440,35 +467,31 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
             retrieval_status.write(message)
 
     if explicit_session:
-        game_urls = {}
-        tournament_session_urls = {}
+        game_urls, tournament_session_urls, up_to_date = _lists_beside_named_session(player_id, report_retrieval)
         session_text = str(session_id).strip()
         if session_text.isdigit():
             session_id = int(session_text)
-            results_url = f"https://my.acbl.org/club-results/details/{session_id}"
-            game_urls[session_id] = (
+            named_session = (
                 f"https://my.acbl.org/club-results/my-results/{player_id}",
-                results_url,
+                f"https://my.acbl.org/club-results/details/{session_id}",
                 f"Club game {session_id}",
             )
             report_retrieval(
                 f"Session {session_id} was specified; fetching it directly.")
         else:
             session_id = session_text
-            results_url = (
-                f"https://live.acbl.org/event/"
-                f"{session_id.replace('-', '/')}/summary")
-            tournament_session_urls[session_id] = (
+            named_session = (
                 "https://api.acbl.org/v1/tournament/session",
-                results_url,
+                f"https://live.acbl.org/event/{session_id.replace('-', '/')}/summary",
                 f"Tournament session {session_id}",
                 {},
             )
             report_retrieval(
                 f"Session {session_id} was specified; fetching it directly.")
     else:
+        up_to_date = True
         t = time.time()
-        if player_id in st.session_state.game_urls_d:
+        if player_id in st.session_state.game_urls_d and _lists_up_to_date(player_id):
             game_urls = st.session_state.game_urls_d[player_id]
             report_retrieval(
                 "Using club games already fetched in this browser session.")
@@ -491,7 +514,7 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
 
         with st.container():
             t = time.time()
-            if player_id in st.session_state.tournament_session_urls_d:
+            if player_id in st.session_state.tournament_session_urls_d and _lists_up_to_date(player_id):
                 tournament_session_urls = st.session_state.tournament_session_urls_d[player_id]
                 report_retrieval(
                     "Using tournament sessions already fetched in this browser session.")
@@ -537,7 +560,7 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
     has_club_games = game_urls is not None and len(game_urls) > 0
     has_tournament_sessions = tournament_session_urls is not None and len(tournament_session_urls) > 0
     
-    if not has_club_games and not has_tournament_sessions:
+    if not explicit_session and not has_club_games and not has_tournament_sessions:
         st.error(f"No game or tournament sessions found for {player_id}. Please make sure {player_id} is a valid player number.")
         return False
 
@@ -547,7 +570,7 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
 
     # Normalize session_id type so URL-supplied values (always strings) match the
     # dict keys used by either club games (ints) or tournament sessions (strings).
-    if session_id not in game_urls and session_id not in tournament_session_urls:
+    if not explicit_session and session_id not in game_urls and session_id not in tournament_session_urls:
         try:
             if isinstance(session_id, str):
                 alt_session_id = int(session_id)
@@ -563,6 +586,8 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
     st.session_state.player_id = player_id
     st.session_state.game_urls_d[player_id] = game_urls
     st.session_state.tournament_session_urls_d[player_id] = tournament_session_urls
+    st.session_state.saved_lists_only = {p for p in st.session_state.get("saved_lists_only", ()) if p != player_id} | (
+        set() if up_to_date else {player_id})
 
     if session_id in game_urls:
         game_description = game_urls[session_id][2]
@@ -572,6 +597,10 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
         game_description = tournament_session_urls[session_id][2]
         results_url = tournament_session_urls[session_id][1]
         result_kind = "tournament"
+    elif explicit_session:
+        game_description = named_session[2]
+        results_url = named_session[1]
+        result_kind = "club" if isinstance(session_id, int) else "tournament"
     else:
         st.error(f"Session {session_id} was not found for player {player_id}.")
         return False
@@ -643,6 +672,10 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
     # No more user errors possible. Everything checks out so it's safe to update the session state with new data.
     #reset_game_data() # wipe out all game state data
     #st.session_state.player_id = player_id
+    if session_id not in game_urls and session_id not in tournament_session_urls:
+        # The player did play the named session, so it belongs into the list, with its date to sort by.
+        listed = (*named_session[:2], f"{str(df['Date'].first())[:10]}, {named_session[2]}", *named_session[3:])
+        (game_urls if result_kind == "club" else tournament_session_urls)[session_id] = listed
     st.session_state.session_id = session_id
     st.session_state.game_description = game_description
     #st.session_state.game_urls_d[player_id] = game_urls
@@ -1084,6 +1117,13 @@ def debug_player_id_names_change() -> None:
     sync_url_params_from_state()
 
 
+def _close_game() -> None:
+    """The chosen game can't be shown: the one before must not answer for it, in no report and in no SQL."""
+    st.session_state.session_id = None
+    st.session_state.df = None
+    close_game_table()
+
+
 def club_session_id_change() -> None:
     #st.session_state.tournament_session_ids_selectbox = None # clear tournament index whenever club index changes. todo: doesn't seem to update selectbox with new index.
     selection = st.session_state.club_session_ids_selectbox
@@ -1091,7 +1131,7 @@ def club_session_id_change() -> None:
         games = (st.session_state.get("game_urls_d") or {}).get(st.session_state.player_id, {})
         session_id = _session_id_from_result_option(selection, games)
         if session_id is None or not change_game_state(st.session_state.player_id, session_id):
-            st.session_state.session_id = None
+            _close_game()
     sync_url_params_from_state()
 
 
@@ -1104,7 +1144,7 @@ def tournament_session_id_change() -> None:
         )
         session_id = _session_id_from_result_option(selection, sessions)
         if session_id is None or not change_game_state(st.session_state.player_id, session_id):
-            st.session_state.session_id = None
+            _close_game()
     sync_url_params_from_state()
 
 
@@ -1791,8 +1831,9 @@ def create_sidebar() -> None:
         player_games = st.session_state.game_urls_d.get(st.session_state.player_id, {})
         player_tournaments = st.session_state.tournament_session_urls_d.get(st.session_state.player_id, {})
         current_sid = st.session_state.get('session_id')
-        club_options = _result_select_options(player_games)
-        tournament_options = _result_select_options(player_tournaments)
+        up_to_date = _lists_up_to_date(st.session_state.player_id)
+        club_options = _result_select_options(player_games, up_to_date)
+        tournament_options = _result_select_options(player_tournaments, up_to_date)
         club_index = _result_select_index(player_games, current_sid, default_index=0)
         tournament_index = _result_select_index(
             player_tournaments, current_sid, default_index=None
