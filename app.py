@@ -407,6 +407,7 @@ def _result_select_index(
 def change_game_state(player_id: str, session_id: str) -> None: # todo: rename to session_id?
     session_id = _normalize_session_id_arg(session_id)
 
+    st.session_state.selected_button = None     # another game opens on the default report
     # Clear prediction cache when loading a new game/session
     st.session_state.predictions_cached = False
     st.session_state.predicted_df = None
@@ -1885,8 +1886,8 @@ def create_sidebar() -> None:
                 for k, button in st.session_state.favorites['Buttons'].items():
                     # create dict of vetted prompts
                     # default list of vetted prompts is
-                    if k == st.session_state.button_title_default:
-                        st.session_state.selected_button = button
+                    if st.session_state.get('selected_button') is None and k == st.session_state.button_title_default:
+                        st.session_state.selected_button = button       # nothing chosen yet for this game
                     if st.sidebar.button(button['title'], help=button['help'], key=k):
                         st.session_state.sql_query_mode = False
                         st.session_state.selected_button = button
