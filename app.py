@@ -45,8 +45,12 @@ from dotenv import load_dotenv
 #from streamlit_profiler import Profiler # Profiler -- temp?
 
 # Visitors type SQL on this page, so it works on the session's own tables only: DuckDB opens no file, no other
-# database and no extension, and SQL can't change the settings back.
-SESSION_DUCKDB_CONFIG = {'enable_external_access': 'false', 'lock_configuration': 'true'}
+# database and no extension, and SQL can't change the settings back. Locked after connect, not in its config: that
+# would leave the file ':memory:' in the app's folder open to SQL, as a temporary folder would be ('': none).
+def open_session_duckdb():
+    con = duckdb.connect(config={'memory_limit': DEFAULT_SQL_MEMORY_LIMIT, 'temp_directory': ''})
+    lock_down_duckdb(con)
+    return con
 
 
 def get_db_connection():
@@ -60,7 +64,7 @@ def get_db_connection():
     """
     if 'db_connection' not in st.session_state:
         # Create a new connection for this session
-        st.session_state.db_connection = duckdb.connect(config=SESSION_DUCKDB_CONFIG)
+        st.session_state.db_connection = open_session_duckdb()
         print_to_log_info(f"Created new database connection for session")
     return st.session_state.db_connection
 
@@ -161,12 +165,10 @@ import acbl_session_predictions
 import streamlitlib # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgeLib import pd_options_display, contract_classes, cast_numeric_display_columns # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, git_build_stamp, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
-from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit
+from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
 from mlBridge.postmortem_section_help import section_help_for_players
 from mlBridge.mlBridgeScoreSourceReport import columns_to_read, render_score_source_section
 from mlBridge.mlBridgeShadowLib import render_replay_section
-
-SESSION_DUCKDB_CONFIG['memory_limit'] = DEFAULT_SQL_MEMORY_LIMIT
 
 # override pandas display options
 pd_options_display()

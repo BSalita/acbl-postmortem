@@ -19,7 +19,7 @@ for _apps in (_APP_DIR, _APP_DIR.parent, _APP_DIR.parent.parent):     # mlBridge
         if str(_apps) not in sys.path:
             sys.path.append(str(_apps))
         break
-from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, run_duckdb_sql
+from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb, run_duckdb_sql
 
 SAVED_MODELS_PATH = _APP_DIR / "SavedModels"
 # Columns added by acbl_session_predictions; a query naming one needs them.
@@ -350,9 +350,9 @@ def _connect(df: pl.DataFrame, materialize: bool = False) -> duckdb.DuckDBPyConn
     """
     # external access off: only the registered dataframe is queryable. Configuration locked: SQL changes no setting.
     con = duckdb.connect(
-        config={"enable_external_access": "false", "lock_configuration": "true", "threads": DUCKDB_THREADS,
-                "memory_limit": DEFAULT_SQL_MEMORY_LIMIT}
+        config={"threads": DUCKDB_THREADS, "memory_limit": DEFAULT_SQL_MEMORY_LIMIT, "temp_directory": ""}
     )
+    lock_down_duckdb(con)
     if materialize:
         con.register("_frame", df)
         con.execute(f"CREATE TABLE {CON_REGISTER_NAME} AS SELECT * FROM _frame")
