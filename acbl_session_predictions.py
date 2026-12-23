@@ -266,6 +266,17 @@ def predict_game_results(
         (1 - pl.col(y_ns)).alias(y_ew),
         (1 - pl.col(y_ns)).alias(f"{y_ew}_Actual"),
     ])
+    # One contract and its declarer from both models, so they always agree.
+    # Attached here, before the games are taken apart below: the probabilities are in df's row order.
+    # A passed-out board has no declarer (null, as in Declarer_Direction).
+    contracts, directions = joint_contract_and_declarer(
+        *class_probabilities["Contract"], *class_probabilities["Declarer_Direction"],
+        declarer_weight=ACBL_DECLARER_WEIGHT,
+    )
+    df = df.with_columns([
+        pl.Series("Contract_Pred", contracts, dtype=pl.String),
+        pl.Series("Declarer_Direction_Pred", [None if d == "NULL" else d for d in directions], dtype=pl.String),
+    ])
     # Recenter within each game so every game keeps a mean of 0.5.
     session_col = next(
         (col for col in ("section_id", "Section_ID", "event_id", "Event_ID", "session_id", "Session_ID")
@@ -287,16 +298,6 @@ def predict_game_results(
         (pl.col(y_ew) - pl.col(f"{y_ew}_Pred")).abs().alias(f"{y_ew}_Pred_Absolute_Error"),
     ])
 
-    # One contract and its declarer from both models, so they always agree.
-    # A passed-out board has no declarer (null, as in Declarer_Direction).
-    contracts, directions = joint_contract_and_declarer(
-        *class_probabilities["Contract"], *class_probabilities["Declarer_Direction"],
-        declarer_weight=ACBL_DECLARER_WEIGHT,
-    )
-    df = df.with_columns([
-        pl.Series("Contract_Pred", contracts, dtype=pl.String),
-        pl.Series("Declarer_Direction_Pred", [None if d == "NULL" else d for d in directions], dtype=pl.String),
-    ])
     # One frame can hold games that reuse a board number for different deals.
     df = attach_room_counts(df, ("Board", "PBN"))
     pred = pl.col("Declarer_Direction_Pred")
