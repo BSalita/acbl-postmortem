@@ -44,6 +44,11 @@ from dotenv import load_dotenv
 #import asyncio
 #from streamlit_profiler import Profiler # Profiler -- temp?
 
+# Visitors type SQL on this page, so it works on the session's own tables only: DuckDB opens no file, no other
+# database and no extension, and SQL can't change the settings back.
+SESSION_DUCKDB_CONFIG = {'enable_external_access': 'false', 'lock_configuration': 'true'}
+
+
 def get_db_connection():
     """Get or create a session-specific database connection.
     
@@ -55,7 +60,7 @@ def get_db_connection():
     """
     if 'db_connection' not in st.session_state:
         # Create a new connection for this session
-        st.session_state.db_connection = duckdb.connect()
+        st.session_state.db_connection = duckdb.connect(config=SESSION_DUCKDB_CONFIG)
         print_to_log_info(f"Created new database connection for session")
     return st.session_state.db_connection
 
@@ -2808,6 +2813,10 @@ class BridgeGamePostmortemChatbot(PostmortemBase):
         super().__init__()
         # App-specific initialization
     
+    def get_session_duckdb_connection(self):
+        """This page's connection. PostmortemBase opens the session's connection through this method, before the page does."""
+        return get_db_connection()
+
     def initialize_session_state(self):
         """Initialize app-specific session state."""
         # First initialize common session state
