@@ -64,6 +64,13 @@ class GameSwitchTests(unittest.TestCase):
         page.change_game_state(PLAYER, 102)
         self.assertEqual(self.boards(), [7, 8])
 
+    def test_from_self_in_any_spacing(self):
+        page.change_game_state(PLAYER, 101)
+        for sql in ('SELECT Board FROM\nself', 'SELECT Board FROM  self', 'SELECT Board from "self"', 'SELECT Board', 'SELECT s.Board FROM\n  self s'):
+            with self.subTest(sql=sql):
+                answer = page.ShowDataFrameTable(None, 'sql', query=sql)
+                self.assertEqual(sorted(answer['Board'].to_list()), [1, 2, 3])
+
     def test_predictions_are_added_and_the_hand_expectations_stay(self):
         page.change_game_state(PLAYER, 101)
         self.state.hand_expectations_df = pl.DataFrame({'Board': [1]})

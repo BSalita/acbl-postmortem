@@ -164,7 +164,7 @@ import acbl_club_api_client as club_api
 import acbl_session_predictions
 import streamlitlib # must be placed after sys.path.append. vscode re-format likes to move this to the top
 from mlBridge.mlBridgeLib import pd_options_display, contract_classes, cast_numeric_display_columns # must be placed after sys.path.append. vscode re-format likes to move this to the top
-from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, close_game_table, git_build_stamp, open_game_table, query_reads_own_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free
+from mlBridge.mlBridgePostmortemLib import PostmortemBase, attach_hand_expectations, close_game_table, git_build_stamp, open_game_table, scroll_to_report_top_once, sidebar_ai_auctions_link, when_connection_free, with_from_self
 from mlBridge.mlBridgeApiCommon import DEFAULT_SQL_MEMORY_LIMIT, _time_limit as sql_time_limit, lock_down_duckdb
 from mlBridge.postmortem_section_help import section_help_for_players
 from mlBridge.mlBridgeScoreSourceReport import columns_to_read, render_score_source_section
@@ -185,8 +185,7 @@ def ShowDataFrameTable(df: Any, key: str, query: Optional[str] = None, show_sql_
     # can't just check for startswith 'from self'. Not universal because 'from self' can appear in subqueries or after JOIN.
     # this syntax makes easy work of adding FROM but is only compatible with DuckDB SQL.
     # A query that names its own table (hand_expectations) is run as written.
-    if f'from {st.session_state.con_register_name}' not in query.lower() and not query_reads_own_table(query):
-        query = f'FROM {st.session_state.con_register_name} ' + query
+    query = with_from_self(query)
 
     # Choose query engine based on user preference
     query_engine = st.session_state.get('query_engine', 'DuckDB')
