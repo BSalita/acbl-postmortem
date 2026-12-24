@@ -44,7 +44,7 @@ class GameSwitchTests(unittest.TestCase):
             patch.object(page, 'open', create=True),       # the page writes df_schema.sql
             patch.object(page.club_api, 'session_augmented_dataframe', lambda session_id, player_id: (self.games[session_id], 'test')),
             patch.object(page.club_api, 'player_club_games', return_value={}), patch.object(page.club_api, 'player_tournament_sessions', return_value={}),
-            patch.object(page, 'Predict_Game_Results', lambda df: df.with_columns(pl.lit(0.6).alias('Pct_NS_Pred'))),
+            patch.object(page, 'Predict_Game_Results', lambda df, *_: df.with_columns(pl.lit(0.6).alias('Pct_NS_Pred'))),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -63,6 +63,25 @@ class GameSwitchTests(unittest.TestCase):
         self.assertEqual(self.boards(), [1, 2, 3])
         page.change_game_state(PLAYER, 102)
         self.assertEqual(self.boards(), [7, 8])
+
+    def test_a_switch_that_is_stopped_shows_the_game_before(self):
+        """A click ends the run that is loading a game."""
+        page.change_game_state(PLAYER, 101)
+        before = dict(self.state)
+        for stopped_in in ('open_game_table', 'Predict_Game_Results'):
+            self.state.ai_predictions_requested = stopped_in == 'Predict_Game_Results'
+            with self.subTest(stopped_in=stopped_in), patch.object(page, stopped_in, side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                page.change_game_state(PLAYER, 102)
+            self.assertEqual(self.boards(), [1, 2, 3])
+            for name in ('session_id', 'game_results_url', 'game_description', 'game_date', 'pair_id', 'df'):
+                self.assertIs(self.state[name], before[name], name)
+
+    def test_a_player_that_cannot_be_read_closes_the_game_before(self):
+        page.change_game_state(PLAYER, 101)
+        with patch.object(page, 'change_game_state', return_value=False), patch.object(page.st, 'error'), patch.object(page.st, 'info') as waiting:
+            page._activate_player_id('1000009', '1000009')
+            self.assertIsNone(object.__new__(page.BridgeGamePostmortemChatbot).ShowDataFrameTable(None, 'report', query='SELECT Board FROM self'))
+        waiting.assert_called_once()
 
     def test_from_self_in_any_spacing(self):
         page.change_game_state(PLAYER, 101)

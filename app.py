@@ -36,6 +36,7 @@ import polars as pl
 import importlib
 import duckdb
 import json
+import types
 import contextlib
 import os
 from datetime import datetime, timezone
@@ -675,12 +676,15 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
         # The player did play the named session, so it belongs into the list, with its date to sort by.
         listed = (*named_session[:2], f"{str(df['Date'].first())[:10]}, {named_session[2]}", *named_session[3:])
         (game_urls if result_kind == "club" else tournament_session_urls)[session_id] = listed
-    st.session_state.session_id = session_id
-    st.session_state.game_description = game_description
+    # Collected here and shown only when the game's table is open: a click in between stops this run, and
+    # the page then still shows the game before it, heading and table.
+    game = types.SimpleNamespace()
+    game.session_id = session_id
+    game.game_description = game_description
     #st.session_state.game_urls_d[player_id] = game_urls
-    st.session_state.game_results_url = results_url
+    game.game_results_url = results_url
     #st.session_state.tournament_session_urls_d[player_id] = tournament_session_urls
-    st.session_state.sql_query_mode = False
+    game.sql_query_mode = False
     # Keep an invisible placeholder until write_report creates the populated,
     # bordered report container. Creating the border here leaves an empty box.
     st.session_state.main_section_container = st.empty()
@@ -693,12 +697,11 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
         # Reorder columns
         new_column_order = move_to_front + [col for col in df.columns if col not in move_to_front]
         df = df[new_column_order]
-        st.session_state.df = df
-        st.session_state.matchpoint_ns_d = {} # todo: obsolete this -- matchpoint_ns_d
+        game.matchpoint_ns_d = {} # todo: obsolete this -- matchpoint_ns_d
 
     # Convert 'Date' to datetime and extract scalers
     assert df['Date'].n_unique() == 1, "Oops. Date is non-unique."
-    st.session_state.game_date = df['Date'].first() # showing time in case player played multiple games on same day
+    game.game_date = df['Date'].first() # showing time in case player played multiple games on same day
 
     # Iterate over player directions
     for player_direction, pair_direction, partner_direction, opponent_pair_direction in [('North', 'NS', 'S', 'EW'), ('South', 'NS', 'N', 'EW'), ('East', 'EW', 'W', 'NS'), ('West', 'EW', 'E', 'NS')]:
@@ -706,45 +709,45 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
         print(f"{st.session_state.player_id=} {rows.height=}")
         if rows.height > 0:
             st.session_state.player_id = player_id
-            st.session_state.player_direction = player_direction
-            st.session_state.pair_direction = pair_direction
-            st.session_state.partner_direction = partner_direction
-            st.session_state.opponent_pair_direction = opponent_pair_direction
+            game.player_direction = player_direction
+            game.pair_direction = pair_direction
+            game.partner_direction = partner_direction
+            game.opponent_pair_direction = opponent_pair_direction
 
             session_ids = rows.select('session_id').unique()
             assert session_ids.height == 1, "Oops. session_id non-unique."
-            st.session_state.session_id = session_ids[0, 0]
+            game.session_id = session_ids[0, 0]
 
             section_names = rows.select('section_name').unique()
             assert section_names.height == 1, "Oops. section_name non-unique."
-            st.session_state.section_name = section_names[0, 0]
+            game.section_name = section_names[0, 0]
 
             player_names = rows.select(f"Player_Name_{player_direction[0]}").unique()
             assert player_names.height == 1, "Oops. player_names non-unique."
-            st.session_state.player_name = player_names[0, 0]
+            game.player_name = player_names[0, 0]
 
             pair_numbers = rows.select(f"Pair_Number_{pair_direction}").unique() # todo: pair_numbers have a suffix of 'NS' or 'EW'. rename to pair_id? rename pair_id to section_pair_id?
             assert pair_numbers.height == 1, "Oops. pair_numbers non-unique."
-            st.session_state.pair_number = pair_numbers[0, 0]
+            game.pair_number = pair_numbers[0, 0]
  
             partner_ids = rows.select(f"Player_ID_{partner_direction}").unique()
             assert partner_ids.height == 1, "Oops. partner_ids non-unique."
-            st.session_state.partner_id = partner_ids[0, 0]
+            game.partner_id = partner_ids[0, 0]
 
             partner_names = rows.select(f"Player_Name_{partner_direction}").unique()
             assert partner_names.height == 1, "Oops. partner_names non-unique."
-            st.session_state.partner_name = partner_names[0, 0]
+            game.partner_name = partner_names[0, 0]
 
-            st.session_state.pair_id = f"{st.session_state.section_name}-{st.session_state.pair_number}"
+            game.pair_id = f"{game.section_name}-{game.pair_number}"
 
             # Add new columns based on conditions
             df = df.with_columns([
-                pl.lit(st.session_state.opponent_pair_direction).alias('Opponent_Pair_Direction'),
-                (pl.col('section_name') == st.session_state.section_name).alias('My_Section'),
+                pl.lit(game.opponent_pair_direction).alias('Opponent_Pair_Direction'),
+                (pl.col('section_name') == game.section_name).alias('My_Section'),
             ])
             df = df.with_columns([
                 pl.col('My_Section').alias('Our_Section'),
-                (pl.col('My_Section') & (pl.col(f"Pair_Number_{st.session_state.pair_direction}") == st.session_state.pair_number)).alias('My_Pair'),
+                (pl.col('My_Section') & (pl.col(f"Pair_Number_{game.pair_direction}") == game.pair_number)).alias('My_Pair'),
             ])
             df = df.with_columns([
                 (pl.col('My_Pair')).alias('Our_Pair'),
@@ -752,7 +755,7 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
                 (pl.col('My_Pair')).alias('Boards_We_Played'),
                 (pl.col('My_Pair')).alias('Our_Boards'),
                 (pl.col('My_Pair') & _player_id_eq('Declarer_ID', st.session_state.player_id)).alias('Boards_I_Declared'),
-                (pl.col('My_Pair') & _player_id_eq('Declarer_ID', st.session_state.partner_id)).alias('Boards_Partner_Declared'),
+                (pl.col('My_Pair') & _player_id_eq('Declarer_ID', game.partner_id)).alias('Boards_Partner_Declared'),
                 (pl.col('My_Pair') & ((pl.col('Declarer_Direction') == opponent_pair_direction[0]) | (pl.col('Declarer_Direction') == opponent_pair_direction[1]))).alias('Boards_Opponent_Declared')
             ])
             df = df.with_columns([
@@ -769,7 +772,7 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
     if st.session_state.get('ai_predictions_requested', False):
         with st.spinner(f"Making AI Predictions. Takes 20 seconds."):
             t = time.time()
-            df_with_predictions = Predict_Game_Results(df) # returning updated df for con.register()
+            df_with_predictions = Predict_Game_Results(df, game.game_results_url) # returning updated df for con.register()
             if df_with_predictions is not None:
                 df = df_with_predictions
             else:
@@ -786,8 +789,10 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
     # The game becomes the DuckDB table 'self'. SQL queries refer to it.
     assert df.select(pl.col(pl.Object)).is_empty(), f"Found Object columns: {df.select(pl.col(pl.Object)).columns}"
     df = cast_numeric_display_columns(df)
-    st.session_state.df = df
     con = open_game_table(df, open_session_duckdb)
+    st.session_state.df = df
+    for name, value in vars(game).items():
+        st.session_state[name] = value
     
     # (debug removed)
     
@@ -1000,6 +1005,7 @@ def apply_url_params_to_state() -> None:
 
 def _activate_player_id(player_id: str, original_input: str) -> None:
     """Load one resolved player number and preserve the existing failure flow."""
+    _close_game()       # another player's game must not stay open under this one's number
     success = change_game_state(player_id, None)
     if success:
         st.session_state.player_id_just_changed = True
@@ -1019,8 +1025,7 @@ def _clear_loaded_player() -> None:
     on screen looking like the result of the new search.
     """
     st.session_state.player_id = None
-    st.session_state.session_id = None
-    st.session_state.df = None
+    _close_game()
     st.session_state.sql_query_mode = False
     st.session_state.sql_queries = []
     for key in ("game_description", "player_name", "partner_name"):
@@ -1485,10 +1490,10 @@ def validate_contract_predictions_against_training(df: pl.DataFrame, club_or_tou
     
     print("=" * 60)
 
-def Predict_Game_Results(df: Any) -> Optional[Any]:
+def Predict_Game_Results(df: Any, game_results_url: Optional[str] = None) -> Optional[Any]:
     if df is None:
         return None
-    club_or_tournament = 'club' if 'club' in st.session_state.game_results_url else 'tournament'
+    club_or_tournament = 'club' if 'club' in (game_results_url or st.session_state.game_results_url) else 'tournament'
     return acbl_session_predictions.predict_game_results(
         df, club_or_tournament, st.session_state.savedModelsPath
     )
