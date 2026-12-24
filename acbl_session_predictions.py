@@ -191,7 +191,48 @@ def _recenter_pct_ns_pred(df: pl.DataFrame, y_ns: str) -> pl.DataFrame:
     return df.with_columns((pl.col(pred_col) + shift).clip(0.0, 1.0).alias(pred_col))
 
 
+MODELS_IN_USE = "acbl_models_in_use.json"
+
+
+def models_in_use(saved_models_path: pathlib.Path) -> Dict[str, str]:
+    """Step 5c's model names and the models used in their place.
+
+    acbl_models_in_use.json in SavedModels keeps separately trained models
+    apart from the files that every pipeline run writes and publishes. It is
+    read for every prediction, so adding or removing it needs no restart.
+    Without the file every model is step 5c's.
+    """
+    path = pathlib.Path(saved_models_path) / MODELS_IN_USE
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def model_name(saved_models_path: pathlib.Path, club_or_tournament: str, y_name: str) -> str:
+    """The model that predicts y_name."""
+    name = f"acbl_{club_or_tournament}_predicted_{y_name.lower()}_torch_model"
+    return models_in_use(saved_models_path).get(name, name)
+
+
+def _add_derived_features(df: pl.DataFrame, derived: Dict[str, Dict]) -> pl.DataFrame:
+    """Two columns per rating for models that tell a missing rating from a low one.
+
+    A rating counts as missing when it is null, NaN, or under ``below`` (a
+    rating of 0). With ``fill`` the column is the rating or that value;
+    without it, 1 for a missing rating and 0 for a known one.
+    """
+    columns = []
+    for name, rule in derived.items():
+        rating = pl.col(rule["source"]).cast(pl.Float64, strict=False).fill_nan(None).fill_null(0.0)
+        missing = rating < rule["below"]
+        if "fill" in rule:
+            columns.append(pl.when(missing).then(pl.lit(float(rule["fill"]))).otherwise(rating).alias(name))
+        else:
+            columns.append(missing.cast(pl.Float32).alias(name))
+    return df.with_columns(columns)
+
+
 def _model_input(df: pl.DataFrame, schema: Dict) -> pl.DataFrame:
+    if schema.get("derived_features"):
+        df = _add_derived_features(df, schema["derived_features"])
     to_pl_dtype = mlBridgeAiLib.polars_dtype_from_str
     feature_dtypes = schema.get("feature_dtypes", {})
     required = schema.get("numerical_feature_cols", []) + schema.get("categorical_feature_cols", [])
@@ -235,15 +276,15 @@ def predict_game_results(
 
     class_probabilities = {}
     for y_name in PREDICTION_TARGETS:
-        model_name = f"acbl_{club_or_tournament}_predicted_{y_name.lower()}_torch_model"
-        schema_path = saved_models_path / f"{model_name}_schema.json"
+        name = model_name(saved_models_path, club_or_tournament, y_name)
+        schema_path = saved_models_path / f"{name}_schema.json"
         if not schema_path.is_file():
             raise FileNotFoundError(f"ACBL prediction model schema not found: {schema_path}")
         schema = json.loads(schema_path.read_text(encoding="utf-8"))
         df = _model_input(df, schema)
         pred_df = mlBridgeAiLib.predict_model(
             saved_models_path,
-            model_name,
+            name,
             df,
             top_k=5 if y_name == "Contract" else 1,
             return_probs=y_name in ("Contract", "Declarer_Direction"),
@@ -258,7 +299,8 @@ def predict_game_results(
         overlapping = [c for c in pred_df.columns if c in df.columns]
         if overlapping:
             df = df.drop(overlapping)
-        df = df.hstack(pred_df)
+        # The model's helper columns are no part of the session's table.
+        df = df.drop(list(schema.get("derived_features", {}))).hstack(pred_df)
 
     y_ns, y_ew = "Pct_NS", "Pct_EW"
     df = df.with_columns([

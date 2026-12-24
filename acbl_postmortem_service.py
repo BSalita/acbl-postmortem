@@ -286,11 +286,13 @@ def session_kind(session_id: str) -> str:
 def _with_predictions(df: pl.DataFrame, session_id: str) -> pl.DataFrame:
     import acbl_session_predictions as predictions
 
-    # Live sessions change as results arrive, so the key includes the scores.
+    # Live sessions change as results arrive, so the key includes the scores;
+    # and other models give other predictions.
     key = (
         str(session_id),
         df.height,
         df.select(pl.col("Pct_NS").cast(pl.Float64).sum()).item() if "Pct_NS" in df.columns else None,
+        tuple(sorted(predictions.models_in_use(SAVED_MODELS_PATH).items())),
     )
     with _PREDICTION_LOCK:
         cached = _PREDICTED_FRAMES.get(key)

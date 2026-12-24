@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pathlib
+import tempfile
 import unittest
 from unittest import mock
 
@@ -112,6 +114,67 @@ class EloDirTests(unittest.TestCase):
         with mock.patch.dict("os.environ", {"ACBL_ELO_DIR": ""}):
             with self.assertRaises(RuntimeError):
                 predictions.elo_dir()
+
+
+class ModelsInUseTests(unittest.TestCase):
+    def test_without_the_file_every_model_is_the_pipelines(self) -> None:
+        import acbl_session_predictions as predictions
+
+        with tempfile.TemporaryDirectory() as folder:
+            self.assertEqual(
+                predictions.model_name(pathlib.Path(folder), "club", "Declarer_Direction"),
+                "acbl_club_predicted_declarer_direction_torch_model",
+            )
+
+    def test_the_file_replaces_only_the_models_it_names(self) -> None:
+        import acbl_session_predictions as predictions
+
+        with tempfile.TemporaryDirectory() as folder:
+            pathlib.Path(folder, predictions.MODELS_IN_USE).write_text(
+                '{"acbl_club_predicted_contract_torch_model": "other"}', encoding="utf-8"
+            )
+            names = [
+                predictions.model_name(pathlib.Path(folder), kind, "Contract")
+                for kind in ("club", "tournament")
+            ]
+        self.assertEqual(names, ["other", "acbl_tournament_predicted_contract_torch_model"])
+
+    def test_other_models_predict_a_remembered_session_again(self) -> None:
+        import acbl_session_predictions as predictions
+
+        frame = pl.DataFrame({"Pct_NS": [0.5]})
+        service._PREDICTED_FRAMES.clear()
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            service, "SAVED_MODELS_PATH", pathlib.Path(folder)
+        ), mock.patch.object(predictions, "predict_game_results", return_value=frame) as predict:
+            service._with_predictions(frame, "993420")
+            service._with_predictions(frame, "993420")
+            self.assertEqual(predict.call_count, 1)
+            switch = pathlib.Path(folder, predictions.MODELS_IN_USE)
+            switch.write_text('{"a": "b"}', encoding="utf-8")
+            service._with_predictions(frame, "993420")
+            self.assertEqual(predict.call_count, 2)
+            switch.unlink()
+            service._with_predictions(frame, "993420")
+            self.assertEqual(predict.call_count, 2)
+        service._PREDICTED_FRAMES.clear()
+
+    def test_missing_ratings_get_the_mean_and_a_mark(self) -> None:
+        import acbl_session_predictions as predictions
+
+        schema = {
+            "derived_features": {
+                "Elo_Or_Mean": {"source": "Elo", "below": 800.0, "fill": 1500.0},
+                "Elo_Missing": {"source": "Elo", "below": 800.0},
+            },
+            "numerical_feature_cols": ["Elo_Or_Mean", "Elo_Missing"],
+            "feature_dtypes": {"Elo_Or_Mean": "Float32", "Elo_Missing": "Float32"},
+        }
+        for ratings in ([1600.0, None, float("nan"), 0.0, 1400.0], [1600, None, None, 0, 1400]):
+            frame = predictions._model_input(pl.DataFrame({"Elo": ratings}), schema)
+            self.assertEqual(frame["Elo_Or_Mean"].to_list(), [1600.0, 1500.0, 1500.0, 1500.0, 1400.0])
+            self.assertEqual(frame["Elo_Missing"].to_list(), [0.0, 1.0, 1.0, 1.0, 0.0])
+        self.assertEqual(frame["Elo"].to_list(), [1600, None, None, 0, 1400])
 
 
 class PredictionColumnTests(unittest.TestCase):
