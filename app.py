@@ -754,8 +754,9 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
                 (pl.col('My_Pair')).alias('Boards_I_Played'),
                 (pl.col('My_Pair')).alias('Boards_We_Played'),
                 (pl.col('My_Pair')).alias('Our_Boards'),
-                (pl.col('My_Pair') & _player_id_eq('Declarer_ID', st.session_state.player_id)).alias('Boards_I_Declared'),
-                (pl.col('My_Pair') & _player_id_eq('Declarer_ID', game.partner_id)).alias('Boards_Partner_Declared'),
+                # By the seat: a player without an ACBL number has no Declarer_ID when he declares.
+                (pl.col('My_Pair') & (pl.col('Declarer_Direction') == player_direction[0])).alias('Boards_I_Declared'),
+                (pl.col('My_Pair') & (pl.col('Declarer_Direction') == partner_direction)).alias('Boards_Partner_Declared'),
                 (pl.col('My_Pair') & ((pl.col('Declarer_Direction') == opponent_pair_direction[0]) | (pl.col('Declarer_Direction') == opponent_pair_direction[1]))).alias('Boards_Opponent_Declared')
             ])
             df = df.with_columns([
@@ -1532,15 +1533,15 @@ def ensure_board_flags(df: pl.DataFrame) -> pl.DataFrame:
         if 'Boards_We_Played' not in df.columns:
             df = df.with_columns(pl.col('My_Pair').alias('Boards_We_Played'))
         
-        # Build declarer-specific flags (requires Declarer_ID column)
-        if 'Declarer_ID' in df.columns:
-            if 'Boards_I_Declared' not in df.columns and st.session_state.get('player_id'):
+        # Build declarer-specific flags by the seat (requires Declarer_Direction column)
+        if 'Declarer_Direction' in df.columns:
+            if 'Boards_I_Declared' not in df.columns and st.session_state.get('player_direction'):
                 df = df.with_columns(
-                    (pl.col('My_Pair') & _player_id_eq('Declarer_ID', st.session_state.player_id)).alias('Boards_I_Declared')
+                    (pl.col('My_Pair') & (pl.col('Declarer_Direction') == st.session_state.player_direction[0])).alias('Boards_I_Declared')
                 )
-            if 'Boards_Partner_Declared' not in df.columns and st.session_state.get('partner_id'):
+            if 'Boards_Partner_Declared' not in df.columns and st.session_state.get('partner_direction'):
                 df = df.with_columns(
-                    (pl.col('My_Pair') & _player_id_eq('Declarer_ID', st.session_state.partner_id)).alias('Boards_Partner_Declared')
+                    (pl.col('My_Pair') & (pl.col('Declarer_Direction') == st.session_state.partner_direction)).alias('Boards_Partner_Declared')
                 )
             if 'Boards_Opponent_Declared' not in df.columns and st.session_state.get('opponent_pair_direction'):
                 opponent_pair_direction = st.session_state.opponent_pair_direction

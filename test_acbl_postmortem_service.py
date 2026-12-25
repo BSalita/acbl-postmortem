@@ -31,6 +31,49 @@ class LatestSessionTests(unittest.TestCase):
         self.assertEqual([row["session_id"] for row in sessions], ["993420", "985305", "99620"])
 
 
+class WhoDeclaredTests(unittest.TestCase):
+    """A pair sits North-South at table 1 of section A; one partner has no ACBL number."""
+
+    def session(self, north, south) -> pl.DataFrame:
+        declarers = ["N", "S", "S", "E", "W", None]
+        rows = {
+            "section_name": ["A"] * 7,
+            "Board": [1, 2, 3, 4, 5, 6, 1],
+            "Pair_Number_NS": [1] * 6 + [2],
+            "Pair_Number_EW": [1] * 6 + [2],
+            "Contract": ["3NN", "4SS", "2HXS", "1NE", "5CW", "PASS", "3NS"],
+            "Declarer_Direction": declarers + ["S"],
+            "Player_ID_N": [north] * 6 + ["1000005"],
+            "Player_ID_S": [south] * 6 + [None],
+            "Player_ID_E": ["1000003"] * 7,
+            "Player_ID_W": [None] * 7,
+        }
+        rows |= {f"Player_Name_{seat}": [f"Player {seat}"] * 7 for seat in "NESW"}
+        numbers = {seat: rows[f"Player_ID_{seat}"][0] for seat in "NESW"}
+        rows["Declarer_ID"] = [numbers.get(seat) for seat in declarers] + [None]
+        return pl.DataFrame(rows)
+
+    def declared(self, frame: pl.DataFrame, player_id: str, flag: str) -> list:
+        out, _meta = service.personalize(frame, player_id)
+        return out.filter(pl.col(flag))["Board"].to_list()
+
+    def test_boards_of_a_partner_without_a_number_count(self) -> None:
+        for frame, mine, partners in (
+            (self.session("1000001", None), [1], [2, 3]),
+            (self.session(None, "1000001"), [2, 3], [1]),
+        ):
+            self.assertEqual(self.declared(frame, "1000001", "Boards_I_Declared"), mine)
+            self.assertEqual(self.declared(frame, "1000001", "Boards_Partner_Declared"), partners)
+            self.assertEqual(self.declared(frame, "1000001", "Boards_We_Declared"), [1, 2, 3])
+            self.assertEqual(self.declared(frame, "1000001", "Boards_Opponent_Declared"), [4, 5])
+
+    def test_a_pair_with_two_numbers_is_counted_as_before(self) -> None:
+        frame = self.session("1000001", "1000002")
+        self.assertEqual(self.declared(frame, "1000002", "Boards_I_Declared"), [2, 3])
+        self.assertEqual(self.declared(frame, "1000002", "Boards_Partner_Declared"), [1])
+        self.assertEqual(self.declared(frame, "1000002", "Boards_We_Declared"), [1, 2, 3])
+
+
 class SessionListCacheTests(unittest.TestCase):
     def setUp(self) -> None:
         service._SESSION_LISTS.clear()

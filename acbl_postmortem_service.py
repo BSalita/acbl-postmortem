@@ -244,8 +244,9 @@ def personalize(df: pl.DataFrame, player_id: str) -> Tuple[pl.DataFrame, Dict[st
             pl.col("My_Pair").alias("Boards_I_Played"),
             pl.col("My_Pair").alias("Boards_We_Played"),
             pl.col("My_Pair").alias("Our_Boards"),
-            (pl.col("My_Pair") & _player_id_eq("Declarer_ID", pid)).alias("Boards_I_Declared"),
-            (pl.col("My_Pair") & _player_id_eq("Declarer_ID", partner_id)).alias("Boards_Partner_Declared"),
+            # By the seat: a player without an ACBL number has no Declarer_ID when he declares.
+            (pl.col("My_Pair") & (pl.col("Declarer_Direction") == seat)).alias("Boards_I_Declared"),
+            (pl.col("My_Pair") & (pl.col("Declarer_Direction") == partner_direction)).alias("Boards_Partner_Declared"),
             (
                 pl.col("My_Pair")
                 & (

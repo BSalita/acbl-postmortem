@@ -83,6 +83,18 @@ class GameSwitchTests(unittest.TestCase):
             self.assertIsNone(object.__new__(page.BridgeGamePostmortemChatbot).ShowDataFrameTable(None, 'report', query='SELECT Board FROM self'))
         waiting.assert_called_once()
 
+    def test_boards_of_a_partner_without_a_number_count(self):
+        boards = [1, 2, 3, 4]
+        self.games[103] = game(103, boards).with_columns(
+            pl.lit(None, pl.String).alias('Player_ID_S'), pl.Series('Declarer_Direction', ['N', 'S', 'E', None]),
+            pl.Series('Declarer_ID', [PLAYER, None, SEATS['E'], None]), pl.Series('Contract', ['3NN', '3NS', '3NE', 'PASS']))
+        page.change_game_state(PLAYER, 103)
+        expected = {'Boards_I_Declared': [1], 'Boards_Partner_Declared': [2], 'Boards_We_Declared': [1, 2], 'Boards_Opponent_Declared': [3]}
+        rebuilt = page.ensure_board_flags(self.state.df.drop(*expected))
+        for flag, declared in expected.items():
+            self.assertEqual(self.state.df.filter(pl.col(flag))['Board'].sort().to_list(), declared, flag)
+            self.assertEqual(rebuilt.filter(pl.col(flag))['Board'].sort().to_list(), declared, flag)
+
     def test_from_self_in_any_spacing(self):
         page.change_game_state(PLAYER, 101)
         for sql in ('SELECT Board FROM\nself', 'SELECT Board FROM  self', 'SELECT Board from "self"', 'SELECT Board', 'SELECT s.Board FROM\n  self s'):
