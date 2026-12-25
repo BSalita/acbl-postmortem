@@ -35,6 +35,7 @@ from stqdm import stqdm
 import polars as pl
 import importlib
 import duckdb
+import html
 import json
 import types
 import contextlib
@@ -613,6 +614,10 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
         df, details_source = club_api.session_augmented_dataframe(
             session_id, player_id=player_id)
     except club_api.ClubApiClientError as exc:
+        if exc.no_report:
+            _open_without_report(session_id, exc.detail, game_description, results_url)
+            retrieval_status.update(label=f"There is no report for session {session_id}.", state="complete", expanded=False)
+            return True
         report_retrieval(
             f"Requesting {result_kind} postmortem data from the ACBL API "
             f"... error: {exc}.")
@@ -685,6 +690,7 @@ def change_game_state(player_id: str, session_id: str) -> None: # todo: rename t
     game.game_results_url = results_url
     #st.session_state.tournament_session_urls_d[player_id] = tournament_session_urls
     game.sql_query_mode = False
+    game.no_report = None
     # Keep an invisible placeholder until write_report creates the populated,
     # bordered report container. Creating the border here leaves an empty box.
     st.session_state.main_section_container = st.empty()
@@ -1126,7 +1132,25 @@ def _close_game() -> None:
     """The chosen game can't be shown: the one before must not answer for it, in no report and in no SQL."""
     st.session_state.session_id = None
     st.session_state.df = None
+    st.session_state.no_report = None
     close_game_table()
+
+
+def _open_without_report(session_id: Any, why: str, description: str, results_url: str) -> None:
+    """Choose a game that has no report. The page then shows why, and the player keeps his list of games."""
+    _close_game()
+    st.session_state.session_id = session_id
+    st.session_state.sql_query_mode = False
+    st.session_state.no_report = types.SimpleNamespace(why=why, description=description, results_url=results_url)
+
+
+def _show_no_report(game: types.SimpleNamespace) -> None:
+    """In place of the report: why there is none, and where to go from here."""
+    # Hidden, for automation tools: acbl_postmortem_generator.py waits for the report or an error message.
+    st.markdown(f'<span data-testid="stAlertContentError" style="display:none;">{html.escape(game.why)}</span>', unsafe_allow_html=True)
+    st.markdown(f"### {game.description}")
+    st.info(game.why)
+    st.markdown(f"[ACBL's result page]({game.results_url}) has the official results. Choose another game in the sidebar for a report.")
 
 
 def club_session_id_change() -> None:
@@ -1917,12 +1941,14 @@ def create_sidebar() -> None:
                     markdown_acbl_results_page = f"[ACBL Tournament Result Page]({st.session_state.acbl_results_page})"
                     st.sidebar.markdown(markdown_acbl_results_page, unsafe_allow_html=True)
 
-            st.sidebar.divider()
+            has_report = st.session_state.get('no_report') is None
+            if has_report:
+                st.sidebar.divider()
 
-            st.sidebar.write(
-                'Below are favorite prompts. Either click a button below or enter a question in the prompt box at the bottom of the main section to the right.')
+                st.sidebar.write(
+                    'Below are favorite prompts. Either click a button below or enter a question in the prompt box at the bottom of the main section to the right.')
 
-            if st.session_state.favorites is not None:
+            if has_report and st.session_state.favorites is not None:
                 st.sidebar.write('Favorite Prompts')
 
                 # favorite buttons
@@ -2850,6 +2876,8 @@ class BridgeGamePostmortemChatbot(PostmortemBase):
 
     def chat_input_on_submit(self):
         """The visitor's SQL, stopped after the statistics apps' time limit."""
+        if st.session_state.get('no_report') is not None:
+            return      # no table to ask; the page goes on saying why
         with sql_time_limit(self.get_session_duckdb_connection(), time.monotonic()):
             super().chat_input_on_submit()
 
@@ -2921,7 +2949,10 @@ class BridgeGamePostmortemChatbot(PostmortemBase):
         create_sidebar()
     
     def write_report(self):
-        """Generate postmortem report using button selection."""
+        """Generate postmortem report using button selection, or say why the open game has none."""
+        if st.session_state.get('no_report') is not None:
+            _show_no_report(st.session_state.no_report)
+            return
         # Use the global write_report function that respects selected_button
         write_report()
 

@@ -42,13 +42,18 @@ class GameSwitchTests(unittest.TestCase):
             patch.object(page.st, 'session_state', self.state), patch.object(page.st, 'status', MagicMock()),
             patch.object(page.streamlitlib, 'ShowDataFrameTable'),
             patch.object(page, 'open', create=True),       # the page writes df_schema.sql
-            patch.object(page.club_api, 'session_augmented_dataframe', lambda session_id, player_id: (self.games[session_id], 'test')),
+            patch.object(page.club_api, 'session_augmented_dataframe', self.fetch),
             patch.object(page.club_api, 'player_club_games', return_value={}), patch.object(page.club_api, 'player_tournament_sessions', return_value={}),
             patch.object(page, 'Predict_Game_Results', lambda df, *_: df.with_columns(pl.lit(0.6).alias('Pct_NS_Pred'))),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
         page.reset_game_data()
+
+    def fetch(self, session_id, player_id):
+        if isinstance(self.games[session_id], Exception):
+            raise self.games[session_id]
+        return self.games[session_id], 'test'
 
     def boards(self):
         """Read once as a report table and once as the visitor's SQL."""
@@ -82,6 +87,37 @@ class GameSwitchTests(unittest.TestCase):
             page._activate_player_id('1000009', '1000009')
             self.assertIsNone(object.__new__(page.BridgeGamePostmortemChatbot).ShowDataFrameTable(None, 'report', query='SELECT Board FROM self'))
         waiting.assert_called_once()
+
+    def test_a_game_without_a_report_says_why(self):
+        """The player stays with his list of games, and the game shown before answers for nothing."""
+        why = 'There is no report for this game: ACBL does not have the hands, and a report needs them.'
+        self.games[104] = page.club_api.ClubApiClientError(why, hint='unavailable_reason=no_deals', status_code=422)
+        listed = {104: ('', 'https://my.acbl.org/club-results/details/104', '104, 2026-01-03, Club, Open Pairs')}
+        report = object.__new__(page.BridgeGamePostmortemChatbot)
+        for name, player, choose in (
+            ('number entered', '1000009', lambda: page._activate_player_id('1000009', '1000009')),
+            ('chosen in the list', PLAYER, page.club_session_id_change),
+        ):
+            page.change_game_state(PLAYER, 101)
+            self.state.update(game_urls_d={PLAYER: listed}, tournament_session_urls_d={PLAYER: {}}, club_session_ids_selectbox='Latest, 104', sql_query_mode=True)
+            with self.subTest(name), patch.object(page.club_api, 'player_club_games', return_value=listed), patch.object(page.st, 'info') as info, patch.object(page.st, 'error') as error:
+                choose()
+                self.assertFalse(self.state.get('player_id_validation_failed'))
+                self.assertEqual((self.state.player_id, self.state.session_id, self.state.df), (player, 104, None))
+                self.assertEqual(self.state.game_urls_d[player], listed)
+                info.reset_mock()
+                report.write_report()
+                info.assert_called_once_with(why)
+                error.assert_not_called()
+                self.assertIsNone(report.ShowDataFrameTable(None, 'report', query='SELECT Board FROM self'))
+                report.chat_input_on_submit()
+                self.assertFalse(self.state.sql_query_mode)      # still the page with the reason
+        with patch.object(page, 'open_game_table', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            page.change_game_state(PLAYER, 102)                  # stopped by a click
+        self.assertEqual((self.state.session_id, self.state.no_report.why), (104, why))
+        page.change_game_state(PLAYER, 102)
+        self.assertIsNone(self.state.no_report)
+        self.assertEqual(self.boards(), [7, 8])
 
     def test_boards_of_a_partner_without_a_number_count(self):
         boards = [1, 2, 3, 4]

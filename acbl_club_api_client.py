@@ -40,6 +40,11 @@ class ClubApiClientError(RuntimeError):
         self.hint = hint
         self.status_code = status_code
 
+    @property
+    def no_report(self) -> bool:
+        """Not a failure: the API says why there is no report for this game (detail, one sentence for the reader)."""
+        return str(self.hint).startswith("unavailable_reason=")
+
 
 def _segment(value: Any) -> str:
     """An id as one piece of an address. ACBL ids hold only letters, digits, '-' and '_'."""
