@@ -183,6 +183,8 @@ def _fetch_available_postmortems(
             "description": description,
             "details_url": details_url,
         }
+        if row.get("no_report"):    # why this player gets no report on it
+            by_session[str(sid)]["no_report"] = row["no_report"]
 
     # Club descriptions read "session_id, YYYY-MM-DD, club, ...".
     def sort_key(row: Dict[str, Any]) -> str:

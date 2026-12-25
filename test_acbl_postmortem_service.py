@@ -96,6 +96,14 @@ class SessionListCacheTests(unittest.TestCase):
             service.list_available_postmortems("2663279")
         self.assertEqual(club.call_count, 2)
 
+    def test_the_list_says_which_tournament_sessions_have_no_report(self) -> None:
+        why = "No report for this game: the player sat both North-South and East-West, and a report covers only one direction."
+        sessions = {sid: ("", "", f"2026-01-0{day}, Regional, 51.25%", {"date": f"2026-01-0{day}", **extra}) for sid, day, extra in (("T-9", 3, {"no_report": why}), ("T-8", 2, {}))}
+        with mock.patch.object(service.club_api, "player_club_games", return_value={}), \
+                mock.patch.object(service.club_api, "player_tournament_sessions", return_value=sessions):
+            rows = service.list_available_postmortems("1000001")
+        self.assertEqual([(row["session_id"], row.get("no_report")) for row in rows], [("T-9", why), ("T-8", None)])
+
     def test_list_built_after_an_api_error_is_not_cached(self) -> None:
         games = _club_games(("993420", "2024-04-13"))
         with mock.patch.object(service.club_api, "player_club_games", return_value=games),                 mock.patch.object(

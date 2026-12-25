@@ -30,6 +30,20 @@ class LatestGameOptionTests(unittest.TestCase):
         )
         self.assertIsNone(app._result_select_index(games, "T-9", default_index=0))
 
+    def test_a_session_without_a_report_is_marked(self):
+        sessions = {
+            "T-9": ("api", "summary", "2026-09-01, Regional, 51.25%", {"no_report": "No report for this game: ..."}),
+            "T-8": ("api", "summary", "2026-08-01, Regional, 48%", {"no_report": None}),
+            "T-7": ("api", "summary", "2026-07-01, Regional, 47%", {"no_report": "No report for this game: ..."}),
+        }
+        options = app._result_select_options(sessions)
+        self.assertEqual(options, [
+            "Latest, 2026-09-01, Regional, 51.25% (no report: both directions)",
+            "T-8, 2026-08-01, Regional, 48%",
+            "T-7, 2026-07-01, Regional, 47% (no report: both directions)",
+        ])
+        self.assertEqual([app._session_id_from_result_option(option, sessions) for option in options], ["T-9", "T-8", "T-7"])
+
     def test_url_uses_latest_for_the_newer_of_club_and_tournament(self):
         games = {
             222: ("my", "details", "2026-08-25, Newer club"),

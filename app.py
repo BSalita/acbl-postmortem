@@ -341,6 +341,8 @@ def _result_select_options(
     options: List[str] = []
     for index, (key, entry) in enumerate(_ordered_result_entries(entries)):
         description = entry[2] if len(entry) > 2 else ""
+        if len(entry) > 3 and entry[3].get("no_report"):
+            description += " (no report: both directions)"
         if index == 0 and up_to_date:
             options.append(f"Latest, {description}" if description else "Latest")
         else:
